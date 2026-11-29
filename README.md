@@ -4,7 +4,9 @@ Vanta превращает лекции, интервью и голосовые 
 
 **Android 8.0 и новее**
 
-[Скачать APK 1.3.11](https://github.com/qrexot/Vanta/releases/download/v1.3.11/Vanta-1.3.11.apk) · [Архив исходников ZIP](https://github.com/qrexot/Vanta/releases/download/v1.3.11/VantaAndroid-1.3.11-src.zip) · [Все релизы](https://github.com/qrexot/Vanta/releases)
+[Скачать APK](https://github.com/qrexot/Vanta/releases/download/v1.3.11-pro-v3/Vanta-1.3.11-pro-v3.apk) · [Скачать исходники ZIP](https://github.com/qrexot/Vanta/releases/download/v1.3.11-pro-v3/Vanta-1.3.11-pro-v3-src.zip) · [Все релизы](https://github.com/qrexot/Vanta/releases)
+
+В обновлённом диктофоне быстрые кнопки Live AI и «Только RU» доступны прямо на экране записи. Из расшифровки можно выбрать аудиофрагмент и сохранить его в MP3. Для фамилий, аббревиатур и специальных терминов есть словарь с автозаменами.
 
 ## Что умеет Vanta
 

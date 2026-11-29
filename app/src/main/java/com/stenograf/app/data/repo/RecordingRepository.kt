@@ -51,6 +51,18 @@ data class StorageBreakdown(
         get() = audioBytes + modelsBytes + cacheAndDownloadsBytes + databaseBytes
 }
 
+data class TranscriptSearchHit(
+    val paragraphId: Long,
+    val recordingId: Long,
+    val recordingTitle: String,
+    val recordingCreatedAtMs: Long,
+    val snippet: String,
+    val matchStartInSnippet: Int,
+    val matchEndInSnippet: Int,
+    val jumpSec: Float,
+    val speaker: String?
+)
+
 class RecordingRepository(
     private val context: Context,
     private val database: StenografDatabase
@@ -89,6 +101,74 @@ class RecordingRepository(
         val quote = para.text.trim().take(140)
         val source = "${rec.title} · ${AsrTextFormatter.formatTimestampSec(para.startSec)}"
         return Triple(quote, source, rec.id to para.startSec)
+    }
+
+    suspend fun searchTranscriptHits(
+        folderId: Long?,
+        query: String,
+        limit: Int = 60
+    ): List<TranscriptSearchHit> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.length < 2) return@withContext emptyList()
+        val firstToken = q.split(Regex("\\s+")).firstOrNull { it.isNotBlank() }.orEmpty()
+        val rows = dao.getSearchableTranscriptRows(folderId)
+        val results = ArrayList<TranscriptSearchHit>(minOf(limit, 32))
+
+        for (row in rows) {
+            if (results.size >= limit) break
+            val text = row.paragraphText
+            val hitIdx = text.indexOf(q, ignoreCase = true)
+            if (hitIdx < 0) continue
+
+            // Build clean centered snippet around the match
+            val windowBefore = 42
+            val windowAfter = 78
+            val rawStart = (hitIdx - windowBefore).coerceAtLeast(0)
+            val rawEnd = (hitIdx + q.length + windowAfter).coerceAtMost(text.length)
+            val snapStart = if (rawStart > 0) {
+                val sp = text.indexOf(' ', rawStart)
+                if (sp in rawStart until hitIdx) sp + 1 else rawStart
+            } else 0
+            val snapEnd = if (rawEnd < text.length) {
+                val sp = text.lastIndexOf(' ', rawEnd)
+                if (sp > hitIdx + q.length) sp else rawEnd
+            } else text.length
+
+            val prefix = if (snapStart > 0) "…" else ""
+            val suffix = if (snapEnd < text.length) "…" else ""
+            val snippet = prefix + text.substring(snapStart, snapEnd).replace('\n', ' ').trim() + suffix
+            val matchStart = snippet.indexOf(q, ignoreCase = true).coerceAtLeast(0)
+            val matchEnd = (matchStart + q.length).coerceAtMost(snippet.length)
+
+            // Resolve exact word-level second if available
+            var jumpSec = row.startSec
+            if (row.wordsJson.isNotBlank() && firstToken.isNotEmpty()) {
+                val words = AsrJsonParser.parseWords(row.wordsJson)
+                if (words.isNotEmpty()) {
+                    val matchedWord = words.firstOrNull { w ->
+                        w.text.contains(firstToken, ignoreCase = true)
+                    }
+                    if (matchedWord != null) {
+                        jumpSec = (matchedWord.start - 0.25f).coerceAtLeast(row.startSec)
+                    }
+                }
+            }
+
+            results.add(
+                TranscriptSearchHit(
+                    paragraphId = row.paragraphId,
+                    recordingId = row.recordingId,
+                    recordingTitle = row.recordingTitle,
+                    recordingCreatedAtMs = row.recordingCreatedAtMs,
+                    snippet = snippet,
+                    matchStartInSnippet = matchStart,
+                    matchEndInSnippet = matchEnd,
+                    jumpSec = jumpSec.coerceAtLeast(0f),
+                    speaker = row.speaker
+                )
+            )
+        }
+        results
     }
 
     fun observeSpeakerProfiles(): Flow<List<SpeakerProfileEntity>> = dao.observeSpeakerProfiles()

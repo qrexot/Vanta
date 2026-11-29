@@ -8,3 +8,5 @@
 -keep class com.stenograf.app.audio.AudioOnnxNative { *; }
 
 -keep class com.stenograf.app.asr.GigaAmV4Native { *; }
+
+-keep class com.stenograf.app.audio.NativeMp3Encoder { *; }

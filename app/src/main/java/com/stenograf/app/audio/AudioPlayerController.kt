@@ -265,7 +265,9 @@ class AudioPlayerController {
                     }
                     val sinceManualSeek = android.os.SystemClock.elapsedRealtime() - lastManualSeekAtMs
                     // Prevent a brief 1-2 frame backward highlight flicker while the async codec seek settles.
-                    if (sinceManualSeek >= 180L || kotlin.math.abs(pos - lastManualSeekTargetMs) <= 450L) {
+                    if ((sinceManualSeek >= 180L || kotlin.math.abs(pos - lastManualSeekTargetMs) <= 450L) &&
+                        pos != _state.value.positionMs
+                    ) {
                         _state.value = _state.value.copy(positionMs = pos)
                     }
                 }

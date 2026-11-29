@@ -216,9 +216,14 @@ internal object GroqAsrClient {
             .addFormDataPart("timestamp_granularities[]", "word")
             .addFormDataPart("temperature", "0")
         when (resolvedLang) {
-            "multi" -> bodyBuilder.addFormDataPart("prompt", BILINGUAL_RU_EN_PROMPT)
+            "multi" -> Unit
             "auto" -> Unit
             else -> bodyBuilder.addFormDataPart("language", resolvedLang)
+        }
+        val basePrompt = if (resolvedLang == "multi") BILINGUAL_RU_EN_PROMPT else null
+        val combinedPrompt = CustomVocabularyEngine.buildGroqPrompt(basePrompt)
+        if (!combinedPrompt.isNullOrBlank()) {
+            bodyBuilder.addFormDataPart("prompt", combinedPrompt)
         }
         return request("audio/transcriptions", apiKey).post(bodyBuilder.build()).build()
     }

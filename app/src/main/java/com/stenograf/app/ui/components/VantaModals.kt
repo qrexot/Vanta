@@ -31,10 +31,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
@@ -72,7 +74,16 @@ fun VantaDialog(
     content: (@Composable ColumnScope.() -> Unit)? = null
 ) {
     val colors = LocalStenografColors.current
-    val shape = RoundedCornerShape(Radius.lg)
+    val shape = remember { RoundedCornerShape(Radius.lg) }
+    val borderBrush = remember(colors.isDark, colors.borderStrong) {
+        if (colors.isDark) {
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.14f), colors.borderStrong.copy(alpha = 0.4f))
+            )
+        } else {
+            Brush.verticalGradient(listOf(colors.borderStrong, colors.border))
+        }
+    }
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -83,10 +94,16 @@ fun VantaDialog(
                 .padding(horizontal = 24.dp)
                 .widthIn(max = 392.dp)
                 .fillMaxWidth()
-                .shadow(18.dp, shape, clip = false)
+                .shadow(
+                    elevation = if (colors.isDark) 20.dp else 14.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = if (colors.isDark) 0.5f else 0.18f),
+                    spotColor = Color.Black.copy(alpha = if (colors.isDark) 0.55f else 0.22f)
+                )
                 .clip(shape)
                 .background(colors.surface)
-                .border(0.75.dp, colors.borderStrong, shape)
+                .border(0.75.dp, borderBrush, shape)
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
@@ -106,12 +123,13 @@ fun VantaDialog(
                     if (icon != null) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .clip(RoundedCornerShape(Radius.sm))
-                                .background(iconContainerColor),
+                                .background(iconContainerColor)
+                                .border(0.6.dp, iconTint.copy(alpha = 0.22f), RoundedCornerShape(Radius.sm)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+                            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
@@ -179,14 +197,23 @@ fun VantaBottomSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = LocalStenografColors.current
-    val shape = RoundedCornerShape(topStart = Radius.xl, topEnd = Radius.xl)
+    val shape = remember { RoundedCornerShape(topStart = Radius.xl, topEnd = Radius.xl) }
+    val sheetBorderBrush = remember(colors.isDark, colors.borderStrong) {
+        if (colors.isDark) {
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.14f), Color.Transparent)
+            )
+        } else {
+            Brush.verticalGradient(listOf(colors.border, Color.Transparent))
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         containerColor = colors.surfaceElevated,
         contentColor = colors.textPrimary,
         shape = shape,
         tonalElevation = 0.dp,
-        scrimColor = Color.Black.copy(alpha = if (colors.isDark) 0.52f else 0.34f),
+        scrimColor = Color.Black.copy(alpha = if (colors.isDark) 0.56f else 0.34f),
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = null
@@ -195,6 +222,7 @@ fun VantaBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .border(0.75.dp, sheetBorderBrush, shape)
                 .windowInsetsPadding(BottomSheetDefaults.windowInsets)
                 .imePadding()
                 .padding(horizontal = Spacing.lg)
@@ -204,8 +232,8 @@ fun VantaBottomSheet(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .padding(top = 10.dp, bottom = Spacing.md)
-                    .size(width = 36.dp, height = 4.dp)
-                    .background(colors.borderStrong, RoundedCornerShape(Radius.pill))
+                    .size(width = 38.dp, height = 4.dp)
+                    .background(colors.borderStrong.copy(alpha = 0.85f), RoundedCornerShape(Radius.pill))
                     .semantics {
                         dismiss {
                             onDismissRequest()
@@ -224,7 +252,8 @@ fun VantaBottomSheet(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(colors.accentSoft),
+                            .background(colors.accentSoft)
+                            .border(0.6.dp, colors.accent.copy(alpha = 0.25f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -257,7 +286,10 @@ fun VantaBottomSheet(
                 }
             }
             Spacer(Modifier.height(Spacing.md))
-            HorizontalDivider(color = colors.border, thickness = 0.5.dp)
+            HorizontalDivider(
+                color = if (colors.isDark) colors.borderStrong.copy(alpha = 0.35f) else colors.border,
+                thickness = 0.5.dp
+            )
             Spacer(Modifier.height(Spacing.sm))
             content()
         }
@@ -304,7 +336,8 @@ fun VantaSheetActionRow(
             modifier = Modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(Radius.sm))
-                .background(resolvedIconBg),
+                .background(resolvedIconBg)
+                .border(0.5.dp, resolvedTint.copy(alpha = 0.14f), RoundedCornerShape(Radius.sm)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -340,11 +373,11 @@ fun SheetOptionRow(
         label = "opt_bg"
     )
     val border by animateColorAsState(
-        targetValue = if (selected) colors.accent.copy(alpha = 0.35f) else Color.Transparent,
+        targetValue = if (selected) colors.accent.copy(alpha = 0.40f) else Color.Transparent,
         animationSpec = Motion.fastTween(),
         label = "opt_border"
     )
-    val shape = RoundedCornerShape(Radius.md)
+    val shape = remember { RoundedCornerShape(Radius.md) }
     Row(
         modifier = Modifier
             .fillMaxWidth()

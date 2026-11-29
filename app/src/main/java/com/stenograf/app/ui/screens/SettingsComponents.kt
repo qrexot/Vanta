@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.stenograf.app.asr.CustomVocabEntry
 import com.stenograf.app.asr.GroqAsrClient
 import com.stenograf.app.asr.ModelInstallStatus
 import com.stenograf.app.asr.TinyAsrCatalog
@@ -57,6 +58,7 @@ import com.stenograf.app.data.prefs.ThemeMode
 import com.stenograf.app.i18n.AppLanguage
 import com.stenograf.app.i18n.LocalStrings
 import com.stenograf.app.ui.components.SheetOptionRow
+import com.stenograf.app.ui.components.CustomVocabularySheet
 import com.stenograf.app.ui.components.SpeakerProfilesSheet
 import com.stenograf.app.ui.components.VantaBottomSheet
 import com.stenograf.app.ui.components.VantaDialog
@@ -68,6 +70,7 @@ import com.stenograf.app.ui.theme.LocalStenografColors
 import com.stenograf.app.ui.theme.Radius
 import com.stenograf.app.ui.theme.Spacing
 import com.stenograf.app.ui.theme.VantaType
+import com.stenograf.app.ui.theme.pressScale
 import com.stenograf.app.ui.theme.rememberVantaHaptics
 import com.stenograf.app.ui.theme.vantaSurfaceCard
 
@@ -82,6 +85,7 @@ internal enum class SettingsModal {
     GROQ_LANG,
     THEME,
     SPEAKER_PROFILES,
+    CUSTOM_VOCABULARY,
     RESET_STEP1,
     RESET_STEP2
 }
@@ -115,6 +119,7 @@ internal fun SettingsModalHost(
     onOpenSourceRecording: (Long) -> Unit,
     onDeleteVoiceProfile: (Long) -> Unit,
     onShowMessage: (String) -> Unit,
+    onUpdateCustomVocabulary: (List<CustomVocabEntry>) -> Unit = {},
     onOpenModelManager: () -> Unit,
     onResetAllData: () -> Unit
 ) {
@@ -443,6 +448,16 @@ internal fun SettingsModalHost(
                 onDismiss = { onSetModal(null) }
             )
         }
+        SettingsModal.CUSTOM_VOCABULARY -> {
+            val russian = (if (selectedUiLang == AppLanguage.SYSTEM) resolvedSystemLang else selectedUiLang).code == "ru"
+            CustomVocabularySheet(
+                entries = settings.customVocabulary,
+                russian = russian,
+                onUpdateEntries = onUpdateCustomVocabulary,
+                onDismiss = { onSetModal(null) }
+            )
+        }
+
         SettingsModal.SPEAKER_PROFILES -> {
             SpeakerProfilesSheet(
                 profiles = speakerProfiles,
@@ -487,17 +502,20 @@ internal fun SettingLeadingIcon(
     icon: ImageVector,
     badgeColor: Color = LocalStenografColors.current.accent
 ) {
+    val colors = LocalStenografColors.current
+    val shape = remember { RoundedCornerShape(10.dp) }
     Box(
         modifier = Modifier
-            .size(34.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(badgeColor),
+            .size(36.dp)
+            .clip(shape)
+            .background(badgeColor.copy(alpha = if (colors.isDark) 0.16f else 0.12f))
+            .border(0.75.dp, badgeColor.copy(alpha = if (colors.isDark) 0.28f else 0.22f), shape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White,
+            tint = badgeColor,
             modifier = Modifier.size(18.dp)
         )
     }
@@ -516,6 +534,7 @@ internal fun SettingValueRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(pressedScale = 0.992f)
             .clickable(onClick = onClick)
             .padding(horizontal = Spacing.lg, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -567,6 +586,7 @@ internal fun SettingSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(pressedScale = 0.992f)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(horizontal = Spacing.lg, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically

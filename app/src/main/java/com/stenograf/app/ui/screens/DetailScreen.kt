@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
@@ -162,7 +163,13 @@ internal fun DetailScreen(
     onDownloadAudioModel: (String) -> Unit,
     onShowMessage: (String) -> Unit,
     speakerProfiles: List<SpeakerProfileEntity> = emptyList(),
-    onAssignSpeaker: (ParagraphEntity, String, Boolean, Boolean) -> Unit = { _, _, _, _ -> }
+    onAssignSpeaker: (ParagraphEntity, String, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    isExportingClip: Boolean = false,
+    onPreviewClipRange: (Long, Long) -> Unit = { _, _ -> },
+    onShareAudioClip: (Long, Long) -> Unit = { _, _ -> },
+    onSaveAudioClipAs: (Long, Long) -> Unit = { _, _ -> },
+    initialSeekMs: Long = -1L,
+    initialSearchQuery: String = ""
 ) {
     val colors = LocalStenografColors.current
     val s = LocalStrings.current
@@ -177,11 +184,43 @@ internal fun DetailScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    var showSearch by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var showSearch by remember(recording?.id, initialSearchQuery) { mutableStateOf(initialSearchQuery.isNotBlank()) }
+    var searchQuery by remember(recording?.id, initialSearchQuery) { mutableStateOf(initialSearchQuery) }
+    var didInitialSeek by remember(recording?.id, initialSeekMs) { mutableStateOf(false) }
+    var didInitialScroll by remember(recording?.id, initialSeekMs) { mutableStateOf(false) }
     var currentMatchCursor by remember { mutableIntStateOf(0) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
     var userScrolledAway by remember { mutableStateOf(false) }
+
+    var clipMode by remember(recording?.id) { mutableStateOf(false) }
+    var clipAnchorA by remember(recording?.id) { mutableStateOf<Pair<Float, Float>?>(null) }
+    var clipAnchorB by remember(recording?.id) { mutableStateOf<Pair<Float, Float>?>(null) }
+    val clipRangeSec: Pair<Float, Float>? = remember(clipAnchorA, clipAnchorB) {
+        val a = clipAnchorA
+        val b = clipAnchorB
+        when {
+            a != null && b != null -> minOf(a.first, b.first) to maxOf(a.second, b.second)
+            a != null -> a.first to a.second.coerceAtLeast(a.first + 0.35f)
+            else -> null
+        }
+    }
+    fun handleClipWordTap(startSec: Float, endSec: Float) {
+        haptics.tick()
+        val safeEnd = endSec.coerceAtLeast(startSec + 0.25f)
+        when {
+            clipAnchorA == null -> {
+                clipAnchorA = startSec to safeEnd
+                clipAnchorB = null
+            }
+            clipAnchorB == null -> {
+                clipAnchorB = startSec to safeEnd
+            }
+            else -> {
+                clipAnchorA = startSec to safeEnd
+                clipAnchorB = null
+            }
+        }
+    }
 
     var audioToolsPosition by remember(recording?.id) { mutableStateOf<Long?>(null) }
     var showCoverage by remember(recording?.id) { mutableStateOf(false) }
@@ -273,6 +312,23 @@ internal fun DetailScreen(
             userScrolledAway = true
         }
     }
+    LaunchedEffect(paragraphs, initialSeekMs) {
+        if (initialSeekMs >= 0L && !didInitialScroll && paragraphs.isNotEmpty()) {
+            val sec = initialSeekMs / 1000f
+            val targetIdx = paragraphs.indexOfFirst { sec >= it.startSec - 0.35f && sec <= it.endSec + 0.8f }
+                .takeIf { it >= 0 }
+                ?: paragraphs.indices.minByOrNull { kotlin.math.abs(paragraphs[it].startSec - sec) }
+                ?: 0
+            didInitialScroll = true
+            listState.animateScrollToItem(targetIdx + headerItemCount)
+        }
+    }
+    LaunchedEffect(playerState.value.isReady, initialSeekMs) {
+        if (initialSeekMs >= 0L && !didInitialSeek && playerState.value.isReady) {
+            didInitialSeek = true
+            onSeekToMs(initialSeekMs, true)
+        }
+    }
     LaunchedEffect(activeParagraphIdx, isPlaying, autoScrollEnabled, userScrolledAway) {
         if (isPlaying && autoScrollEnabled && !userScrolledAway && activeParagraphIdx >= 0 && !listState.isScrollInProgress) {
             listState.animateScrollToItem(activeParagraphIdx + headerItemCount)
@@ -302,6 +358,22 @@ internal fun DetailScreen(
                     title = recording?.title,
                     titleAlpha = collapsedTitleAlpha
                 ) {
+                    if (!recording?.audioPath.isNullOrBlank() && paragraphs.isNotEmpty()) {
+                        VantaIconButton(
+                            icon = Icons.Rounded.ContentCut,
+                            contentDescription = if (russian) "Вырезать аудио-клип MP3" else "Cut MP3 audio clip",
+                            active = clipMode,
+                            onClick = {
+                                haptics.click()
+                                clipMode = !clipMode
+                                if (!clipMode) {
+                                    clipAnchorA = null
+                                    clipAnchorB = null
+                                    onStopSpeechPreview()
+                                }
+                            }
+                        )
+                    }
                     VantaIconButton(
                         icon = Icons.Rounded.Search,
                         contentDescription = s.search,
@@ -476,6 +548,45 @@ internal fun DetailScreen(
                         )
                     }
                 }
+                AnimatedVisibility(
+                    visible = clipMode,
+                    enter = expandVertically(Motion.mediumTween()) + fadeIn(Motion.fastTween()),
+                    exit = shrinkVertically(Motion.fastTween()) + fadeOut(Motion.fastTween())
+                ) {
+                    VantaClipActionBar(
+                        russian = russian,
+                        clipRangeSec = clipRangeSec,
+                        isPlaying = isPlaying,
+                        isExporting = isExportingClip,
+                        onPreview = {
+                            clipRangeSec?.let { (st, en) ->
+                                onPreviewClipRange((st * 1000f).toLong(), (en * 1000f).toLong())
+                            }
+                        },
+                        onStopPreview = onStopSpeechPreview,
+                        onShareMp3 = {
+                            clipRangeSec?.let { (st, en) ->
+                                onShareAudioClip((st * 1000f).toLong(), (en * 1000f).toLong())
+                            }
+                        },
+                        onSaveMp3 = {
+                            clipRangeSec?.let { (st, en) ->
+                                onSaveAudioClipAs((st * 1000f).toLong(), (en * 1000f).toLong())
+                            }
+                        },
+                        onResetSelection = {
+                            clipAnchorA = null
+                            clipAnchorB = null
+                            onStopSpeechPreview()
+                        },
+                        onClose = {
+                            clipMode = false
+                            clipAnchorA = null
+                            clipAnchorB = null
+                            onStopSpeechPreview()
+                        }
+                    )
+                }
                 VantaAudioPlayerDock(
                     playerState = playerState,
                     waveformPeaks = waveformPeaks,
@@ -603,7 +714,10 @@ internal fun DetailScreen(
                         onSpeakerClick = {
                             haptics.tick()
                             speakerAssignTarget = para
-                        }
+                        },
+                        clipMode = clipMode,
+                        clipRangeSec = clipRangeSec,
+                        onSelectClipWord = ::handleClipWordTap
                     )
                 }
             }
@@ -629,6 +743,21 @@ internal fun DetailScreen(
                             contextParagraph = null
                         }
                     )
+                    if (!recording?.audioPath.isNullOrBlank()) {
+                        VantaSheetActionRow(
+                            icon = Icons.Rounded.ContentCut,
+                            label = if (russian) "Вырезать аудио-клип MP3" else "Cut MP3 audio clip",
+                            tint = colors.accent,
+                            iconBg = colors.accentSoft,
+                            onClick = {
+                                haptics.click()
+                                clipMode = true
+                                clipAnchorA = para.startSec to para.endSec.coerceAtLeast(para.startSec + 0.5f)
+                                clipAnchorB = null
+                                contextParagraph = null
+                            }
+                        )
+                    }
                     VantaSheetActionRow(
                         icon = Icons.Rounded.Edit,
                         label = s.editAction,

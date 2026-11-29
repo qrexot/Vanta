@@ -7,6 +7,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -35,6 +37,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Pause
@@ -72,7 +81,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.stenograf.app.asr.AsrJsonParser
 import com.stenograf.app.asr.AsrTextFormatter
@@ -405,7 +413,10 @@ internal fun ParagraphBlock(
     transcriptStyle: TextStyle,
     onSeekToMs: (Long) -> Unit,
     onLongClick: () -> Unit,
-    onSpeakerClick: (() -> Unit)? = null
+    onSpeakerClick: (() -> Unit)? = null,
+    clipMode: Boolean = false,
+    clipRangeSec: Pair<Float, Float>? = null,
+    onSelectClipWord: ((Float, Float) -> Unit)? = null
 ) {
     val colors = LocalStenografColors.current
     val words = remember(paragraph.wordsJson) { AsrJsonParser.parseWords(paragraph.wordsJson) }
@@ -429,103 +440,118 @@ internal fun ParagraphBlock(
         label = "para_bar_alpha"
     )
 
-    // Unified AnnotatedString supporting simultaneous Word-Seek + Karaoke + Multi-word Search Highlight!
+    // Precompute fullText + wordRanges once per paragraph (decoupled from 60fps karaoke ticks)
+    val preparedWords = remember(paragraph.text, words) {
+        if (words.isEmpty()) {
+            paragraph.text to emptyList<WordTextSpan>()
+        } else {
+            val wordRanges = ArrayList<WordTextSpan>(words.size)
+            val sb = StringBuilder(paragraph.text.length + 16)
+            words.forEachIndexed { idx, w ->
+                val token = w.text.trim()
+                if (token.isNotEmpty()) {
+                    if (sb.isNotEmpty() && idx > 0 && AsrTextFormatter.needsSpaceBefore(w)) {
+                        sb.append(' ')
+                    }
+                    val st = sb.length
+                    sb.append(token)
+                    val endSec = w.end.coerceAtLeast(w.start + 0.15f)
+                    wordRanges.add(WordTextSpan(st, sb.length, w.start, endSec))
+                }
+            }
+            sb.toString() to wordRanges
+        }
+    }
+
+    val matchRanges = remember(preparedWords.first, searchQuery) {
+        val q = searchQuery
+        val fullText = preparedWords.first
+        if (q.isEmpty()) emptyList()
+        else buildList {
+            var cursor = 0
+            while (cursor < fullText.length) {
+                val hit = fullText.indexOf(q, cursor, ignoreCase = true)
+                if (hit < 0) break
+                add(hit until (hit + q.length))
+                cursor = hit + q.length
+            }
+        }
+    }
+
+    // Unified AnnotatedString supporting simultaneous Word-Seek + Karaoke + Clip Selection + Search Highlight
     val annotated = remember(
-        paragraph.text,
-        words,
+        preparedWords,
+        matchRanges,
         activeWordIdx,
-        searchQuery,
         isCurrentSearchMatch,
+        clipMode,
+        clipRangeSec,
         colors
     ) {
+        val (fullText, wordRanges) = preparedWords
         buildAnnotatedString {
-            if (words.isEmpty()) {
-                val txt = paragraph.text
-                if (searchQuery.isEmpty()) {
-                    append(txt)
-                } else {
-                    var idx = 0
-                    while (idx < txt.length) {
-                        val hit = txt.indexOf(searchQuery, idx, ignoreCase = true)
-                        if (hit < 0) {
-                            append(txt.substring(idx))
-                            break
-                        }
-                        if (hit > idx) append(txt.substring(idx, hit))
-                        withStyle(
-                            SpanStyle(
-                                background = if (isCurrentSearchMatch) colors.warning.copy(alpha = 0.35f) else colors.warningSoft,
-                                color = colors.warning,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        ) {
-                            append(txt.substring(hit, hit + searchQuery.length))
-                        }
-                        idx = hit + searchQuery.length
-                    }
-                }
-            } else {
-                // Pre-build full string to locate exact multi-word search match ranges
-                val wordRanges = ArrayList<Triple<Int, Int, Float>>(words.size)
-                val sb = StringBuilder()
-                words.forEachIndexed { idx, w ->
-                    val token = w.text.trim()
-                    if (token.isNotEmpty()) {
-                        if (sb.isNotEmpty() && idx > 0 && AsrTextFormatter.needsSpaceBefore(w)) {
-                            sb.append(' ')
-                        }
-                        val st = sb.length
-                        sb.append(token)
-                        wordRanges.add(Triple(st, sb.length, w.start))
-                    }
-                }
-                val fullText = sb.toString()
-
-                val matchRanges = mutableListOf<IntRange>()
-                if (searchQuery.isNotEmpty()) {
-                    var cursor = 0
-                    while (cursor < fullText.length) {
-                        val hit = fullText.indexOf(searchQuery, cursor, ignoreCase = true)
-                        if (hit < 0) break
-                        matchRanges.add(hit until (hit + searchQuery.length))
-                        cursor = hit + searchQuery.length
-                    }
-                }
-
-                append(fullText)
-
-                // Word annotations + active karaoke highlight
-                wordRanges.forEachIndexed { rIdx, (st, en, wordStartSec) ->
-                    addStringAnnotation(
-                        tag = "WORD_SEC",
-                        annotation = wordStartSec.toString(),
-                        start = st,
-                        end = en
-                    )
-                    if (rIdx == activeWordIdx) {
-                        addStyle(
-                            style = SpanStyle(
-                                color = colors.textPrimary,
-                                background = colors.highlightWord
-                            ),
-                            start = st,
-                            end = en
-                        )
-                    }
-                }
-
-                // Search highlight spans layered cleanly on top
-                for (range in matchRanges) {
+            append(fullText)
+            wordRanges.forEachIndexed { rIdx, span ->
+                addStringAnnotation(
+                    tag = "WORD_SEC",
+                    annotation = span.startSec.toString(),
+                    start = span.startIdx,
+                    end = span.endIdx
+                )
+                addStringAnnotation(
+                    tag = "WORD_RANGE",
+                    annotation = "${span.startSec}:${span.endSec}",
+                    start = span.startIdx,
+                    end = span.endIdx
+                )
+                val inClip = clipMode && clipRangeSec != null &&
+                    span.endSec >= clipRangeSec.first - 0.02f &&
+                    span.startSec <= clipRangeSec.second + 0.02f
+                if (inClip) {
                     addStyle(
                         style = SpanStyle(
-                            background = if (isCurrentSearchMatch) colors.warning.copy(alpha = 0.35f) else colors.warningSoft,
-                            color = colors.warning,
+                            color = colors.textPrimary,
+                            background = colors.accent.copy(alpha = 0.28f),
                             fontWeight = FontWeight.SemiBold
                         ),
-                        start = range.first,
-                        end = range.last + 1
+                        start = span.startIdx,
+                        end = span.endIdx
+                    )
+                } else if (rIdx == activeWordIdx) {
+                    addStyle(
+                        style = SpanStyle(
+                            color = colors.textPrimary,
+                            background = colors.highlightWord
+                        ),
+                        start = span.startIdx,
+                        end = span.endIdx
                     )
                 }
+            }
+            if (clipMode && clipRangeSec != null && wordRanges.isEmpty()) {
+                val pEnd = paragraph.endSec.coerceAtLeast(paragraph.startSec + 0.35f)
+                if (pEnd >= clipRangeSec.first - 0.02f && paragraph.startSec <= clipRangeSec.second + 0.02f) {
+                    addStyle(
+                        style = SpanStyle(
+                            color = colors.textPrimary,
+                            background = colors.accent.copy(alpha = 0.24f),
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        start = 0,
+                        end = fullText.length
+                    )
+                }
+            }
+            for (range in matchRanges) {
+                addStyle(
+                    style = SpanStyle(
+                        background = if (isCurrentSearchMatch) colors.warning.copy(alpha = 0.35f) else colors.warningSoft,
+                        color = colors.warning,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    start = range.first,
+                    end = range.last + 1
+                )
             }
         }
     }
@@ -550,14 +576,20 @@ internal fun ParagraphBlock(
                 }
             }
             .combinedClickable(
-                onClick = { onSeekToMs((paragraph.startSec * 1000f).toLong()) },
+                onClick = {
+                    if (clipMode && onSelectClipWord != null) {
+                        onSelectClipWord(paragraph.startSec, paragraph.endSec.coerceAtLeast(paragraph.startSec + 0.5f))
+                    } else {
+                        onSeekToMs((paragraph.startSec * 1000f).toLong())
+                    }
+                },
                 onLongClick = onLongClick
             )
             .padding(
-                start = if (isActiveParagraph) Spacing.md + 4.dp else Spacing.xs,
-                end = Spacing.xs,
+                start = Spacing.md,
+                end = Spacing.sm,
                 top = if (continuesTurn) 0.dp else Spacing.sm,
-                bottom = 3.dp
+                bottom = 4.dp
             ),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs)
     ) {
@@ -631,17 +663,29 @@ internal fun ParagraphBlock(
             onTextLayout = { textLayout = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(annotated, onLongClick) {
+                .pointerInput(annotated, clipMode, onSelectClipWord, onLongClick) {
                     detectTapGestures(
                         onTap = { tapOffset ->
                             val layout = textLayout ?: return@detectTapGestures
                             val charOffset = layout.getOffsetForPosition(tapOffset)
-                            val hit = annotated.getStringAnnotations("WORD_SEC", charOffset, charOffset).firstOrNull()
-                            val sec = hit?.item?.toFloatOrNull()
-                            if (sec != null) {
-                                onSeekToMs((sec * 1000f).toLong())
+                            if (clipMode && onSelectClipWord != null) {
+                                val rangeHit = annotated.getStringAnnotations("WORD_RANGE", charOffset, charOffset).firstOrNull()
+                                val parts = rangeHit?.item?.split(':')
+                                val wStart = parts?.getOrNull(0)?.toFloatOrNull()
+                                val wEnd = parts?.getOrNull(1)?.toFloatOrNull()
+                                if (wStart != null && wEnd != null) {
+                                    onSelectClipWord(wStart, wEnd)
+                                } else {
+                                    onSelectClipWord(paragraph.startSec, paragraph.endSec.coerceAtLeast(paragraph.startSec + 0.5f))
+                                }
                             } else {
-                                onSeekToMs((paragraph.startSec * 1000f).toLong())
+                                val hit = annotated.getStringAnnotations("WORD_SEC", charOffset, charOffset).firstOrNull()
+                                val sec = hit?.item?.toFloatOrNull()
+                                if (sec != null) {
+                                    onSeekToMs((sec * 1000f).toLong())
+                                } else {
+                                    onSeekToMs((paragraph.startSec * 1000f).toLong())
+                                }
                             }
                         },
                         onLongPress = { onLongClick() }
@@ -671,7 +715,7 @@ internal fun VantaAudioPlayerDock(
     val colors = LocalStenografColors.current
     val state = playerState.value
     val duration = if (state.durationMs > 0L) state.durationMs else fallbackDurationMs.coerceAtLeast(1L)
-    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    val speeds = remember { listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
 
     var showSpeedStrip by remember { mutableStateOf(false) }
 
@@ -832,7 +876,10 @@ internal fun VantaAudioPlayerDock(
             ) {
                 AnimatedContent(
                     targetState = state.isPlaying,
-                    transitionSpec = { fadeIn(Motion.fastTween()) togetherWith fadeOut(Motion.fastTween()) },
+                    transitionSpec = {
+                        (fadeIn(Motion.fastTween()) + scaleIn(Motion.tactileSpring(), initialScale = 0.78f)) togetherWith
+                            (fadeOut(Motion.fastTween()) + scaleOut(Motion.fastTween(), targetScale = 0.78f))
+                    },
                     label = "play_pause_icon"
                 ) { playing ->
                     Icon(
@@ -860,6 +907,229 @@ internal fun VantaAudioPlayerDock(
                 )
             }
         }
+        }
+    }
+}
+
+private data class WordTextSpan(
+    val startIdx: Int,
+    val endIdx: Int,
+    val startSec: Float,
+    val endSec: Float
+)
+
+@Composable
+internal fun VantaClipActionBar(
+    russian: Boolean,
+    clipRangeSec: Pair<Float, Float>?,
+    isPlaying: Boolean,
+    isExporting: Boolean,
+    onPreview: () -> Unit,
+    onStopPreview: () -> Unit,
+    onShareMp3: () -> Unit,
+    onSaveMp3: () -> Unit,
+    onResetSelection: () -> Unit,
+    onClose: () -> Unit
+) {
+    val colors = LocalStenografColors.current
+    val haptics = rememberVantaHaptics()
+    val hasRange = clipRangeSec != null
+    val durationSec = clipRangeSec?.let { (it.second - it.first).coerceAtLeast(0.3f) } ?: 0f
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.md, vertical = Spacing.xs)
+            .clip(RoundedCornerShape(Radius.lg))
+            .background(colors.surfaceElevated)
+            .border(1.dp, colors.accent.copy(alpha = 0.42f), RoundedCornerShape(Radius.lg))
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(Radius.xs))
+                    .background(colors.accentSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCut,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (russian) "Нарезка аудио · MP3" else "Audio Clip Cutter · MP3",
+                    color = colors.textPrimary,
+                    style = VantaType.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                )
+                Text(
+                    text = if (hasRange) {
+                        val startStr = AsrTextFormatter.formatTimestampSec(clipRangeSec!!.first)
+                        val endStr = AsrTextFormatter.formatTimestampSec(clipRangeSec.second)
+                        val durStr = String.format(Locale.US, "%.1f", durationSec)
+                        if (russian) "$startStr – $endStr · ${durStr}с" else "$startStr – $endStr · ${durStr}s"
+                    } else {
+                        if (russian) "Нажмите на первое и последнее слово цитаты"
+                        else "Tap first and last word of the quote"
+                    },
+                    color = if (hasRange) colors.accent else colors.textSecondary,
+                    style = if (hasRange) VantaType.monoMetric else VantaType.bodySmall
+                )
+            }
+            if (hasRange && !isExporting) {
+                VantaIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = if (russian) "Сбросить" else "Reset",
+                    tint = colors.textSecondary,
+                    size = 32.dp,
+                    iconSize = 17.dp,
+                    onClick = {
+                        haptics.tick()
+                        onResetSelection()
+                    }
+                )
+            }
+            VantaIconButton(
+                icon = Icons.Rounded.Close,
+                contentDescription = if (russian) "Закрыть" else "Close",
+                tint = colors.textMuted,
+                size = 32.dp,
+                iconSize = 17.dp,
+                onClick = {
+                    haptics.tick()
+                    onClose()
+                }
+            )
+        }
+
+        if (isExporting) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Radius.md))
+                    .background(colors.surfaceRecessed)
+                    .padding(horizontal = Spacing.md, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.accent
+                )
+                Text(
+                    text = if (russian) "Вырезаю и кодирую MP3…" else "Cutting & encoding MP3…",
+                    color = colors.textSecondary,
+                    style = VantaType.bodySmall.copy(fontWeight = FontWeight.Medium)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Preview button
+                Row(
+                    modifier = Modifier
+                        .pressScale(enabled = hasRange, pressedScale = 0.95f)
+                        .clip(RoundedCornerShape(Radius.md))
+                        .background(if (hasRange) colors.surfaceRecessed else colors.surface)
+                        .border(0.75.dp, if (hasRange) colors.borderStrong else colors.border, RoundedCornerShape(Radius.md))
+                        .clickable(enabled = hasRange) {
+                            haptics.tick()
+                            if (isPlaying) onStopPreview() else onPreview()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = if (hasRange) colors.textPrimary else colors.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (isPlaying) {
+                            if (russian) "Стоп" else "Stop"
+                        } else {
+                            if (russian) "Слушать" else "Preview"
+                        },
+                        color = if (hasRange) colors.textPrimary else colors.textMuted,
+                        style = VantaType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                }
+
+                // Share MP3 primary button
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .pressScale(enabled = hasRange, pressedScale = 0.96f)
+                        .clip(RoundedCornerShape(Radius.md))
+                        .background(if (hasRange) colors.accent else colors.surfaceHighlight)
+                        .clickable(enabled = hasRange) {
+                            haptics.confirm()
+                            onShareMp3()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        tint = if (hasRange) colors.onAccent else colors.textMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        text = if (russian) "Отправить MP3" else "Share MP3",
+                        color = if (hasRange) colors.onAccent else colors.textMuted,
+                        style = VantaType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                }
+
+                // Save MP4 tonal button
+                Row(
+                    modifier = Modifier
+                        .pressScale(enabled = hasRange, pressedScale = 0.95f)
+                        .clip(RoundedCornerShape(Radius.md))
+                        .background(if (hasRange) colors.accentSoft else colors.surface)
+                        .border(0.75.dp, if (hasRange) colors.accent.copy(alpha = 0.35f) else colors.border, RoundedCornerShape(Radius.md))
+                        .clickable(enabled = hasRange) {
+                            haptics.click()
+                            onSaveMp3()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SaveAlt,
+                        contentDescription = null,
+                        tint = if (hasRange) colors.accent else colors.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (russian) "Сохранить" else "Save",
+                        color = if (hasRange) colors.accent else colors.textMuted,
+                        style = VantaType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

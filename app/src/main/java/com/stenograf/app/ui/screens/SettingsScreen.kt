@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MicNone
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.stenograf.app.R
+import com.stenograf.app.asr.CustomVocabEntry
 import com.stenograf.app.asr.GroqAsrClient
 import com.stenograf.app.asr.ModelInstallStatus
 import com.stenograf.app.asr.TinyAsrCatalog
@@ -139,6 +141,7 @@ fun SettingsScreen(
     onEnsureVoiceSampleClip: suspend (Long) -> SpeakerProfileEntity? = { null },
     onOpenSourceRecording: (Long) -> Unit = {},
     onDeleteVoiceProfile: (Long) -> Unit = {},
+    onUpdateCustomVocabulary: (List<CustomVocabEntry>) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onOpenModelManager: () -> Unit,
     onClearCache: () -> Unit,
@@ -566,6 +569,23 @@ fun SettingsScreen(
                             }
                         )
                         SettingsDivider()
+                        val russianVocab = (if (selectedUiLang == AppLanguage.SYSTEM) resolvedSystemLang else selectedUiLang).code == "ru"
+                        SettingValueRow(
+                            title = if (russianVocab) "Словарь терминов и автозамен" else "Custom Vocabulary",
+                            subtitle = if (russianVocab) "Фамилии, термины и автозамены для текста и Groq Whisper" else "Names, terms & auto-replacements for transcripts and Groq",
+                            icon = Icons.Rounded.MenuBook,
+                            iconBg = Color(0xFF3B82F6),
+                            value = if (settings.customVocabulary.isEmpty()) {
+                                if (russianVocab) "Пусто" else "Empty"
+                            } else {
+                                settings.customVocabulary.size.toString()
+                            },
+                            onClick = {
+                                haptics.tick()
+                                activeModal = SettingsModal.CUSTOM_VOCABULARY
+                            }
+                        )
+                        SettingsDivider()
                         SettingValueRow(
                             title = s.defaultAsrPresetTitle,
                             icon = Icons.Rounded.Language,
@@ -896,6 +916,7 @@ fun SettingsScreen(
             onEnsureVoiceSampleClip = onEnsureVoiceSampleClip,
             onOpenSourceRecording = onOpenSourceRecording,
             onDeleteVoiceProfile = onDeleteVoiceProfile,
+            onUpdateCustomVocabulary = onUpdateCustomVocabulary,
             onShowMessage = onShowMessage,
             onOpenModelManager = onOpenModelManager,
             onResetAllData = onResetAllData

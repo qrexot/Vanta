@@ -1,7 +1,10 @@
 package com.stenograf.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
@@ -48,7 +51,13 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import com.stenograf.app.data.repo.TranscriptSearchHit
+import com.stenograf.app.i18n.AppLocaleManager
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.FloatingActionButton
@@ -146,6 +155,9 @@ fun LibraryScreen(
     onImportAudio: () -> Unit,
     onCancelImport: () -> Unit = {},
     onOpenRecording: (Long) -> Unit,
+    onOpenRecordingAt: (Long, Long, String) -> Unit = { id, _, _ -> onOpenRecording(id) },
+    transcriptSearchHits: List<TranscriptSearchHit> = emptyList(),
+    isSearchingTranscripts: Boolean = false,
     onRenameRecording: (RecordingEntity, String) -> Unit,
     onMoveRecording: (RecordingEntity, Long?) -> Unit,
     onMoveRecordingsBatch: (List<RecordingEntity>, Long?) -> Unit,
@@ -584,6 +596,72 @@ fun LibraryScreen(
                     }
                 }
 
+                val activeQuery = searchQuery.trim()
+                val showTranscriptHits = activeQuery.length >= 2 && (transcriptSearchHits.isNotEmpty() || isSearchingTranscripts)
+                if (showTranscriptHits) {
+                    item(key = "hdr_transcript_hits") {
+                        val russianUi = AppLocaleManager.currentLanguage.collectAsState().value.code == "ru"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(colors.bg)
+                                .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md, bottom = Spacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (russianUi) {
+                                    "Совпадения в расшифровках · ${transcriptSearchHits.size}"
+                                } else {
+                                    "Transcript matches · ${transcriptSearchHits.size}"
+                                },
+                                color = colors.accent,
+                                style = VantaType.sectionLabel
+                            )
+                            if (isSearchingTranscripts) {
+                                Text(
+                                    text = if (russianUi) "Поиск…" else "Searching…",
+                                    color = colors.textMuted,
+                                    style = VantaType.monoBadge
+                                )
+                            }
+                        }
+                    }
+                    items(transcriptSearchHits, key = { hit -> "hit_${hit.paragraphId}" }) { hit ->
+                        TranscriptSearchHitCard(
+                            hit = hit,
+                            modifier = Modifier
+                                .animateItem(
+                                    placementSpec = Motion.snappySpring(),
+                                    fadeOutSpec = Motion.fastTween()
+                                )
+                                .padding(horizontal = Spacing.lg, vertical = 4.dp),
+                            onClick = {
+                                haptics.click()
+                                onOpenRecordingAt(
+                                    hit.recordingId,
+                                    (hit.jumpSec * 1000f).toLong(),
+                                    activeQuery
+                                )
+                            }
+                        )
+                    }
+                    if (sortedRecordings.isNotEmpty()) {
+                        item(key = "hdr_matching_recs") {
+                            val russianUi = AppLocaleManager.currentLanguage.collectAsState().value.code == "ru"
+                            Text(
+                                text = if (russianUi) "Записи · ${sortedRecordings.size}" else "Recordings · ${sortedRecordings.size}",
+                                color = colors.textSecondary,
+                                style = VantaType.sectionLabel,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.bg)
+                                    .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md, bottom = Spacing.xs)
+                            )
+                        }
+                    }
+                }
+
                 if (isLoading) {
                     item(key = "loading") {
                         VantaLinearProgressTrack(
@@ -591,7 +669,7 @@ fun LibraryScreen(
                             modifier = Modifier.fillMaxWidth().padding(Spacing.lg)
                         )
                     }
-                } else if (sortedRecordings.isEmpty()) {
+                } else if (sortedRecordings.isEmpty() && transcriptSearchHits.isEmpty() && !isSearchingTranscripts) {
                     item(key = "empty") {
                         EmptyStateView(
                             icon = Icons.Rounded.Mic,
@@ -693,29 +771,45 @@ fun LibraryScreen(
                         bottom = overlayPadding.calculateBottomPadding() + bottomDockClearance + Spacing.md
                     )
             ) {
+                val fabColor by animateColorAsState(
+                    targetValue = when {
+                        liveState.isPaused -> colors.warning
+                        liveState.isActive -> colors.liveRed
+                        else -> colors.accent
+                    },
+                    animationSpec = Motion.mediumTween(),
+                    label = "fab_color"
+                )
                 FloatingActionButton(
                     onClick = {
                         haptics.confirm()
                         onStartRecording()
                     },
                     shape = CircleShape,
-                    containerColor = when {
-                        liveState.isPaused -> colors.warning
-                        liveState.isActive -> colors.liveRed
-                        else -> colors.accent
-                    },
+                    containerColor = fabColor,
                     contentColor = colors.onAccent,
                     elevation = FloatingActionButtonDefaults.elevation(
-                        defaultElevation = 3.dp,
-                        pressedElevation = 5.dp
+                        defaultElevation = 4.dp,
+                        pressedElevation = 2.dp
                     ),
-                    modifier = Modifier.size(58.dp)
+                    modifier = Modifier
+                        .size(58.dp)
+                        .pressScale(pressedScale = 0.91f)
                 ) {
-                    Icon(
-                        imageVector = if (liveState.isActive) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
-                        contentDescription = if (liveState.isActive) s.returnToRecording else s.newRecording,
-                        modifier = Modifier.size(26.dp)
-                    )
+                    AnimatedContent(
+                        targetState = liveState.isActive,
+                        transitionSpec = {
+                            (fadeIn(Motion.fastTween()) + scaleIn(Motion.tactileSpring(), initialScale = 0.75f)) togetherWith
+                                (fadeOut(Motion.fastTween()) + scaleOut(Motion.fastTween(), targetScale = 0.75f))
+                        },
+                        label = "fab_icon"
+                    ) { active ->
+                        Icon(
+                            imageVector = if (active) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
+                            contentDescription = if (active) s.returnToRecording else s.newRecording,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 }
             }
         }
@@ -963,3 +1057,101 @@ fun LibraryScreen(
     }
 }
 
+
+@Composable
+private fun TranscriptSearchHitCard(
+    hit: TranscriptSearchHit,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = LocalStenografColors.current
+    val annotated = remember(hit.snippet, hit.matchStartInSnippet, hit.matchEndInSnippet, colors) {
+        buildAnnotatedString {
+            append(hit.snippet)
+            if (hit.matchStartInSnippet in 0 until hit.matchEndInSnippet && hit.matchEndInSnippet <= hit.snippet.length) {
+                addStyle(
+                    style = SpanStyle(
+                        background = colors.accent.copy(alpha = 0.24f),
+                        color = colors.accent,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    start = hit.matchStartInSnippet,
+                    end = hit.matchEndInSnippet
+                )
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScale(pressedScale = 0.985f)
+            .clip(RoundedCornerShape(Radius.md))
+            .background(colors.surfaceElevated)
+            .border(0.75.dp, colors.border, RoundedCornerShape(Radius.md))
+            .clickable(onClick = onClick)
+            .padding(horizontal = Spacing.md, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+        ) {
+            Text(
+                text = hit.recordingTitle,
+                color = colors.textPrimary,
+                style = VantaType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (!hit.speaker.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(Radius.pill))
+                        .background(colors.surfaceRecessed)
+                        .border(0.5.dp, colors.border, RoundedCornerShape(Radius.pill))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = hit.speaker,
+                        color = colors.textSecondary,
+                        style = VantaType.monoBadge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(Radius.pill))
+                    .background(colors.accentSoft)
+                    .border(0.5.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(Radius.pill))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = AsrTextFormatter.formatTimestampSec(hit.jumpSec),
+                    color = colors.accent,
+                    style = VantaType.monoBadge
+                )
+            }
+        }
+
+        Text(
+            text = annotated,
+            color = colors.textSecondary,
+            style = VantaType.bodySmall,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

@@ -17,7 +17,7 @@ object AsrTextFormatter {
             }
             sb.append(word.text)
         }
-        return sb.toString()
+        return CustomVocabularyEngine.applyToText(sb.toString())
     }
 
     fun needsSpaceBefore(word: TranscriptWord): Boolean =

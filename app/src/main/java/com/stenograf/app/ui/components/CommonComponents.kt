@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -27,7 +28,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,17 +56,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.stenograf.app.i18n.LocalExtraStrings
 import com.stenograf.app.i18n.LocalStrings
@@ -130,7 +131,10 @@ fun VantaTopBar(
                 content = actions
             )
         }
-        HorizontalDivider(color = colors.border, thickness = 0.5.dp)
+        HorizontalDivider(
+            color = if (colors.isDark) colors.borderStrong.copy(alpha = 0.35f) else colors.border,
+            thickness = 0.5.dp
+        )
     }
 }
 
@@ -157,11 +161,11 @@ fun VantaIconButton(
         animationSpec = Motion.fastTween(),
         label = "icon_btn_tint"
     )
-    val shape = RoundedCornerShape(Radius.sm)
+    val shape = remember { RoundedCornerShape(Radius.sm) }
     Box(
         modifier = modifier
             .size(size)
-            .pressScale(pressedScale = 0.91f)
+            .pressScale(pressedScale = 0.90f)
             .clip(shape)
             .background(bg)
             .clickable(onClick = onClick),
@@ -187,10 +191,16 @@ fun VantaPrimaryButton(
     contentColor: Color = LocalStenografColors.current.onAccent
 ) {
     val colors = LocalStenografColors.current
+    val shape = remember { RoundedCornerShape(Radius.md) }
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(Radius.md),
+        shape = shape,
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = 0.dp,
+            pressedElevation = 0.dp,
+            disabledElevation = 0.dp
+        ),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = contentColor,
@@ -200,7 +210,7 @@ fun VantaPrimaryButton(
         contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = 0.dp),
         modifier = modifier
             .heightIn(min = 48.dp)
-            .pressScale(enabled = enabled, pressedScale = 0.975f)
+            .pressScale(enabled = enabled, pressedScale = 0.972f)
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -227,11 +237,15 @@ fun VantaTonalButton(
     borderColor: Color = LocalStenografColors.current.borderStrong
 ) {
     val colors = LocalStenografColors.current
+    val shape = remember { RoundedCornerShape(Radius.md) }
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(Radius.md),
-        border = BorderStroke(0.75.dp, if (enabled) borderColor else colors.border),
+        shape = shape,
+        border = BorderStroke(
+            0.75.dp,
+            if (enabled) borderColor.copy(alpha = if (colors.isDark) 0.72f else 0.9f) else colors.border
+        ),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = containerColor,
             contentColor = contentColor,
@@ -241,7 +255,7 @@ fun VantaTonalButton(
         contentPadding = PaddingValues(horizontal = Spacing.md, vertical = 0.dp),
         modifier = modifier
             .heightIn(min = 46.dp)
-            .pressScale(enabled = enabled, pressedScale = 0.975f)
+            .pressScale(enabled = enabled, pressedScale = 0.972f)
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -290,12 +304,16 @@ fun VantaDangerButton(
     }
 }
 
+/**
+ * Pure GPU-composited tactile switch with zero per-frame layout passes.
+ */
 @Composable
 fun VantaSwitch(
     checked: Boolean,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalStenografColors.current
+    val density = LocalDensity.current
     val trackColor by animateColorAsState(
         targetValue = if (checked) colors.accent else colors.surfaceRecessed,
         animationSpec = Motion.fastTween(),
@@ -311,16 +329,13 @@ fun VantaSwitch(
         animationSpec = Motion.fastTween(),
         label = "switch_thumb"
     )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 21.dp else 3.dp,
-        animationSpec = Motion.snappySpring(),
-        label = "switch_offset"
+    val progress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = Motion.tactileSpring(),
+        label = "switch_progress"
     )
-    val thumbSize by animateDpAsState(
-        targetValue = if (checked) 20.dp else 17.dp,
-        animationSpec = Motion.snappySpring(),
-        label = "switch_thumb_size"
-    )
+    val startPx = with(density) { 3.dp.toPx() }
+    val travelPx = with(density) { 20.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -328,13 +343,19 @@ fun VantaSwitch(
             .height(26.dp)
             .clip(CircleShape)
             .background(trackColor)
-            .border(1.25.dp, borderColor, CircleShape),
+            .border(1.1.dp, borderColor, CircleShape),
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
             modifier = Modifier
-                .offset { IntOffset(thumbOffset.roundToPx(), 0) }
-                .size(thumbSize)
+                .size(20.dp)
+                .graphicsLayer {
+                    translationX = startPx + travelPx * progress
+                    val sc = 0.84f + 0.16f * progress
+                    scaleX = sc
+                    scaleY = sc
+                }
+                .shadow(elevation = if (checked) 2.dp else 0.dp, shape = CircleShape, clip = false)
                 .clip(CircleShape)
                 .background(thumbColor)
         )
@@ -365,7 +386,11 @@ fun VantaSelectionMark(
             .border(width = 1.5.dp, color = checkBorder, shape = CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        if (selected) {
+        AnimatedVisibility(
+            visible = selected,
+            enter = scaleIn(Motion.tactileSpring(), initialScale = 0.4f) + fadeIn(Motion.fastTween()),
+            exit = scaleOut(Motion.fastTween(), targetScale = 0.4f) + fadeOut(Motion.fastTween())
+        ) {
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,
@@ -389,24 +414,33 @@ fun VantaSearchField(
     var focused by remember { mutableStateOf(false) }
 
     val borderColor by animateColorAsState(
-        targetValue = if (focused) colors.accent else colors.border,
+        targetValue = if (focused) colors.accent.copy(alpha = 0.85f) else colors.borderStrong.copy(alpha = 0.55f),
         animationSpec = Motion.fastTween(),
         label = "search_border"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (focused) colors.surfaceElevated else colors.surfaceRecessed,
+        animationSpec = Motion.fastTween(),
+        label = "search_bg"
     )
     val iconColor by animateColorAsState(
         targetValue = if (focused) colors.accent else colors.textMuted,
         animationSpec = Motion.fastTween(),
         label = "search_icon"
     )
-    val borderWidth = if (focused) 1.25.dp else 0.75.dp
-    val shape = RoundedCornerShape(Radius.pill)
+    val borderWidth by animateDpAsState(
+        targetValue = if (focused) 1.25.dp else 0.75.dp,
+        animationSpec = Motion.fastTween(),
+        label = "search_border_w"
+    )
+    val shape = remember { RoundedCornerShape(Radius.pill) }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 44.dp)
             .clip(shape)
-            .background(colors.surfaceRecessed)
+            .background(bgColor)
             .border(borderWidth, borderColor, shape)
             .padding(start = 14.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -532,13 +566,13 @@ fun StatusPill(
     val colors = LocalStenografColors.current
     val animBg by animateColorAsState(containerColor, Motion.fastTween(), label = "pill_bg")
     val animText by animateColorAsState(contentColor, Motion.fastTween(), label = "pill_text")
-    val shape = RoundedCornerShape(Radius.pill)
+    val shape = remember { RoundedCornerShape(Radius.pill) }
     Row(
         modifier = modifier
-            .then(if (onClick != null) Modifier.pressScale(pressedScale = 0.96f) else Modifier)
+            .then(if (onClick != null) Modifier.pressScale(pressedScale = 0.95f) else Modifier)
             .clip(shape)
             .background(animBg)
-            .border(0.75.dp, colors.border.copy(alpha = 0.9f), shape)
+            .border(0.75.dp, colors.borderStrong.copy(alpha = if (colors.isDark) 0.45f else 0.7f), shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -587,10 +621,10 @@ fun AnimatedRecordingDot(isPaused: Boolean) {
                 modifier = Modifier
                     .size(8.dp)
                     .graphicsLayer {
-                        val growth = Motion.StandardEasing.transform(phase)
-                        scaleX = 0.85f + growth
+                        val growth = Motion.EmphasizedDecelerate.transform(phase)
+                        scaleX = 0.85f + 1.05f * growth
                         scaleY = scaleX
-                        alpha = 0.46f * (1f - phase) * (1f - phase)
+                        alpha = 0.48f * (1f - phase) * (1f - phase)
                     }
                     .clip(CircleShape)
                     .background(dotColor)
@@ -672,29 +706,34 @@ fun EmptyStateView(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Spacing.xl, vertical = 48.dp),
+            .padding(horizontal = Spacing.xl, vertical = 52.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(72.dp),
+            modifier = Modifier.size(80.dp),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(72.dp)) {
+            Canvas(modifier = Modifier.size(80.dp)) {
                 drawCircle(
-                    color = colors.accent.copy(alpha = 0.14f),
+                    color = colors.accent.copy(alpha = 0.08f),
                     radius = size.minDimension / 2f,
                     style = Stroke(width = 1.dp.toPx())
                 )
                 drawCircle(
+                    color = colors.accent.copy(alpha = 0.16f),
+                    radius = size.minDimension * 0.40f,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+                drawCircle(
                     color = colors.surfaceElevated,
-                    radius = size.minDimension * 0.38f
+                    radius = size.minDimension * 0.34f
                 )
             }
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = colors.accent,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(27.dp)
             )
         }
         Spacer(Modifier.height(Spacing.lg))
@@ -718,7 +757,7 @@ fun EmptyStateView(
                 onClick = onAction,
                 containerColor = colors.accentSoft,
                 contentColor = colors.accent,
-                borderColor = colors.accent.copy(alpha = 0.25f)
+                borderColor = colors.accent.copy(alpha = 0.32f)
             )
         }
     }

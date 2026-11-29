@@ -1,8 +1,8 @@
 package com.stenograf.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -33,11 +33,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stenograf.app.ui.theme.LocalStenografColors
 import com.stenograf.app.ui.theme.Motion
 import com.stenograf.app.ui.theme.rememberVantaHaptics
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 
 @Immutable
@@ -51,9 +51,45 @@ private fun PointerInputScope.scrubberFractionAt(x: Float): Float {
     return ((x - padding) / trackWidth).coerceIn(0f, 1f)
 }
 
+private class WaveformBuffer {
+    var count: Int = 0
+    var start: FloatArray = FloatArray(0)
+    var end: FloatArray = FloatArray(0)
+
+    fun updateTarget(target: List<Float>, zeroOut: Boolean, currentProgress: Float) {
+        val n = target.size
+        if (start.size < n) {
+            val prevStart = start
+            val prevEnd = end
+            val prevCount = count
+            start = FloatArray(n)
+            end = FloatArray(n)
+            for (i in 0 until prevCount.coerceAtMost(n)) {
+                start[i] = prevStart[i] + (prevEnd[i] - prevStart[i]) * currentProgress
+            }
+        } else {
+            for (i in 0 until n) {
+                start[i] = if (i < count) {
+                    start[i] + (end[i] - start[i]) * currentProgress
+                } else 0f
+            }
+        }
+        count = n
+        if (zeroOut) {
+            for (i in 0 until n) end[i] = 0f
+        } else {
+            for (i in 0 until n) end[i] = target[i]
+        }
+    }
+
+    fun amplitudeAt(index: Int, progress: Float): Float {
+        return start[index] + (end[index] - start[index]) * progress
+    }
+}
+
 /**
- * Studio oscilloscope ribbon for real-time audio capture.
- * Attenuates older bars on the left and highlights speech activity on the right live edge.
+ * Zero-allocation, zero-recomposition studio oscilloscope ribbon for real-time audio capture.
+ * Reads animation progress strictly in the Canvas draw phase for locked 60/120 FPS performance.
  */
 @Composable
 internal fun LiveWaveformView(
@@ -63,20 +99,34 @@ internal fun LiveWaveformView(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalStenografColors.current
-    val amplitudes by waveform.collectAsStateWithLifecycle(initialValue = emptyList())
-    var frame by remember { mutableStateOf(WaveformFrame(emptyList(), emptyList(), 1f)) }
+    val buffer = remember { WaveformBuffer() }
+    val progress = remember { Animatable(1f) }
+    val activeState = rememberUpdatedState(isActive)
+    val pausedState = rememberUpdatedState(isPaused)
 
-    LaunchedEffect(amplitudes, isActive, isPaused) {
-        val target = if (isActive && !isPaused) amplitudes else List(amplitudes.size) { 0f }
-        val previous = frame
-        if (previous.end == target && previous.progress == 1f) return@LaunchedEffect
-        val start = List(target.size) { index ->
-            if (index < previous.end.size) previous.amplitudeAt(index) else 0f
-        }
-        animate(0f, 1f, animationSpec = tween(if (isPaused) 180 else 64, easing = LinearEasing)) { progress, _ ->
-            frame = WaveformFrame(start, target, progress)
+    LaunchedEffect(waveform) {
+        waveform.collectLatest { amplitudes ->
+            val zeroOut = !activeState.value || pausedState.value
+            buffer.updateTarget(amplitudes, zeroOut, progress.value)
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = if (zeroOut) 180 else 64,
+                    easing = LinearEasing
+                )
+            )
         }
     }
+
+    LaunchedEffect(isActive, isPaused) {
+        if ((!isActive || isPaused) && buffer.count > 0) {
+            buffer.updateTarget(List(buffer.count) { 0f }, zeroOut = true, currentProgress = progress.value)
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(180, easing = Motion.StandardEasing))
+        }
+    }
+
     val activeColor by animateColorAsState(
         targetValue = when {
             isPaused -> colors.warning
@@ -86,16 +136,12 @@ internal fun LiveWaveformView(
         animationSpec = Motion.mediumTween(),
         label = "waveform_color"
     )
-    val baselineColor = colors.border
+    val baselineColor = colors.borderStrong.copy(alpha = 0.45f)
 
     Canvas(modifier = modifier.fillMaxWidth().heightIn(min = 36.dp)) {
-        val currentFrame = frame
-        val count = currentFrame.end.size
-        val step = size.width / count.coerceAtLeast(1)
-        val barWidth = (step * 0.58f).coerceAtMost(4.dp.toPx())
+        val p = progress.value
+        val count = buffer.count
         val centerY = size.height / 2f
-        val maxHalf = (size.height / 2f - 3.dp.toPx()).coerceAtLeast(0f)
-        val tint = activeColor
 
         drawLine(
             color = baselineColor,
@@ -104,33 +150,37 @@ internal fun LiveWaveformView(
             strokeWidth = 0.75.dp.toPx()
         )
 
+        if (count <= 0) return@Canvas
+
+        val step = size.width / count
+        val barWidth = (step * 0.56f).coerceIn(1.8.dp.toPx(), 3.8.dp.toPx())
+        val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val maxHalf = (size.height / 2f - 3.dp.toPx()).coerceAtLeast(1f)
+        val minHalf = 1.25.dp.toPx()
+        val tint = activeColor
+        val denom = (count - 1).coerceAtLeast(1).toFloat()
+
         for (i in 0 until count) {
-            val amp = currentFrame.amplitudeAt(i).coerceIn(0f, 1f)
-            val halfH = (amp * maxHalf).coerceAtLeast(1.dp.toPx())
+            val amp = buffer.amplitudeAt(i, p).coerceIn(0f, 1f)
+            val halfH = (amp * maxHalf).coerceAtLeast(minHalf)
             val x = step * i + (step - barWidth) / 2f
-            val recencyAlpha = 0.4f + 0.6f * (i.toFloat() / (count - 1).coerceAtLeast(1))
-            val intensity = (amp * 5f).coerceAtMost(1f)
-            val color = tint.copy(alpha = (0.18f + 0.82f * intensity) * recencyAlpha)
+            val recency = i / denom
+            val recencyAlpha = 0.34f + 0.66f * recency
+            val intensity = (amp * 4.5f).coerceAtMost(1f)
+            val alpha = ((0.16f + 0.84f * intensity) * recencyAlpha).coerceIn(0.08f, 1f)
             drawRoundRect(
-                color = color,
+                color = tint.copy(alpha = alpha),
                 topLeft = Offset(x, centerY - halfH),
                 size = Size(barWidth, halfH * 2f),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                cornerRadius = radius
             )
         }
     }
 }
 
-private data class WaveformFrame(
-    val start: List<Float>,
-    val end: List<Float>,
-    val progress: Float
-) {
-    fun amplitudeAt(index: Int): Float = start[index] + (end[index] - start[index]) * progress
-}
-
 /**
- * Interactive waveform audio scrubber with on-track amber bookmark diamonds and tactile haptics.
+ * Interactive waveform audio scrubber with on-track amber bookmark diamonds,
+ * smooth spring-animated playhead needle, and zero per-frame Path allocations.
  */
 @Composable
 fun WaveformScrubberWithBookmarks(
@@ -150,11 +200,17 @@ fun WaveformScrubberWithBookmarks(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(liveFraction) }
     var lastCrossedBookmarkIdx by remember { mutableIntStateOf(-1) }
+    val diamondPath = remember { Path() }
 
     val playheadFraction by animateFloatAsState(
         targetValue = liveFraction,
         animationSpec = if (isPlaying && !isDragging) tween(55, easing = LinearEasing) else snap(),
         label = "playhead_position"
+    )
+    val dragEmphasis by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = Motion.snappySpring(),
+        label = "scrubber_drag_emphasis"
     )
     val currentOnSeek by rememberUpdatedState(onSeekToMs)
     val currentBookmarks by rememberUpdatedState(bookmarks)
@@ -216,73 +272,74 @@ fun WaveformScrubberWithBookmarks(
             val centerY = size.height / 2f
             val displayFraction = if (isDragging) dragFraction else playheadFraction
             val playheadX = padX + trackW * displayFraction
+            val unplayedColor = colors.borderStrong.copy(alpha = 0.62f)
 
             if (waveformPeaks.isNotEmpty()) {
                 val count = waveformPeaks.size
                 val step = trackW / count
-                val barW = (step * 0.56f).coerceIn(1.8.dp.toPx(), 4.dp.toPx())
-                val maxHalf = (size.height * 0.36f)
+                val barW = (step * 0.56f).coerceIn(1.8.dp.toPx(), 3.8.dp.toPx())
+                val barRadius = CornerRadius(barW / 2f, barW / 2f)
+                val maxHalf = size.height * 0.36f
+                val minHalf = 2.dp.toPx()
                 for (i in 0 until count) {
                     val amp = waveformPeaks[i].coerceIn(0.08f, 1.0f)
-                    val halfH = (amp * maxHalf).coerceAtLeast(2.dp.toPx())
+                    val halfH = (amp * maxHalf).coerceAtLeast(minHalf)
                     val x = padX + step * i + (step - barW) / 2f
                     val centerBarX = x + barW / 2f
-                    val barColor = if (centerBarX <= playheadX) {
-                        colors.accent
-                    } else {
-                        colors.borderStrong.copy(alpha = 0.65f)
-                    }
+                    val barColor = if (centerBarX <= playheadX) colors.accent else unplayedColor
                     drawRoundRect(
                         color = barColor,
                         topLeft = Offset(x, centerY - halfH),
                         size = Size(barW, halfH * 2f),
-                        cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                        cornerRadius = barRadius
                     )
                 }
             } else {
                 val trackH = 4.dp.toPx()
+                val trackR = CornerRadius(trackH / 2f, trackH / 2f)
                 drawRoundRect(
-                    color = colors.borderStrong.copy(alpha = 0.65f),
+                    color = unplayedColor,
                     topLeft = Offset(padX, centerY - trackH / 2f),
                     size = Size(trackW, trackH),
-                    cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+                    cornerRadius = trackR
                 )
                 drawRoundRect(
                     color = colors.accent,
                     topLeft = Offset(padX, centerY - trackH / 2f),
                     size = Size((trackW * displayFraction).coerceAtLeast(0f), trackH),
-                    cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+                    cornerRadius = trackR
                 )
             }
 
-            // Bookmark diamond markers directly along the track
+            // Bookmark diamond markers (reusing single Path instance)
             if (currentBookmarks.isNotEmpty() && durationMs > 0L) {
                 val durSec = durationMs / 1000f
                 val r = 4.2.dp.toPx()
                 val outlineColor = if (colors.isDark) colors.surface else colors.surfaceElevated
+                val stroke = Stroke(width = 1.25.dp.toPx())
                 for (b in currentBookmarks) {
                     val frac = (b.sec / durSec).coerceIn(0f, 1f)
                     val bx = padX + trackW * frac
-                    val path = Path().apply {
-                        moveTo(bx, centerY - r)
-                        lineTo(bx + r, centerY)
-                        lineTo(bx, centerY + r)
-                        lineTo(bx - r, centerY)
-                        close()
-                    }
-                    drawPath(path = path, color = colors.warning)
-                    drawPath(path = path, color = outlineColor, style = Stroke(width = 1.25.dp.toPx()))
+                    diamondPath.reset()
+                    diamondPath.moveTo(bx, centerY - r)
+                    diamondPath.lineTo(bx + r, centerY)
+                    diamondPath.lineTo(bx, centerY + r)
+                    diamondPath.lineTo(bx - r, centerY)
+                    diamondPath.close()
+                    drawPath(path = diamondPath, color = colors.warning)
+                    drawPath(path = diamondPath, color = outlineColor, style = stroke)
                 }
             }
 
-            // Sculptural vertical playhead needle
-            val needleW = if (isDragging) 3.dp.toPx() else 2.2.dp.toPx()
-            val needleH = if (isDragging) size.height * 0.86f else size.height * 0.72f
+            // Sculptural vertical playhead needle with smooth drag expansion
+            val needleW = (2.2f + 0.9f * dragEmphasis).dp.toPx()
+            val needleH = size.height * (0.72f + 0.16f * dragEmphasis)
+            val haloW = (9f + 3f * dragEmphasis).dp.toPx()
             drawRoundRect(
-                color = colors.accentSoft,
-                topLeft = Offset(playheadX - 5.dp.toPx(), centerY - needleH / 2f - 2.dp.toPx()),
-                size = Size(10.dp.toPx(), needleH + 4.dp.toPx()),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                color = colors.accent.copy(alpha = 0.16f + 0.10f * dragEmphasis),
+                topLeft = Offset(playheadX - haloW / 2f, centerY - needleH / 2f - 2.dp.toPx()),
+                size = Size(haloW, needleH + 4.dp.toPx()),
+                cornerRadius = CornerRadius(haloW / 2f, haloW / 2f)
             )
             drawRoundRect(
                 color = colors.textPrimary,

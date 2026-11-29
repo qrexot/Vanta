@@ -28,17 +28,12 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -98,6 +93,7 @@ import com.stenograf.app.asr.TinyAsrCatalog
 import com.stenograf.app.asr.TranscriptReviewModel
 import com.stenograf.app.data.model.ParagraphEntity
 import com.stenograf.app.service.ReTranscribeWorker.AudioReview
+import com.stenograf.app.audio.AudioClipExporter
 import com.stenograf.app.audio.AudioPlayerController
 import com.stenograf.app.data.model.RecordingEntity
 import com.stenograf.app.data.model.RecordingSort
@@ -125,7 +121,6 @@ import com.stenograf.app.ui.theme.Radius
 import com.stenograf.app.ui.theme.Spacing
 import com.stenograf.app.ui.theme.StenografTheme
 import com.stenograf.app.ui.theme.VantaType
-import com.stenograf.app.ui.theme.vantaSurfaceCard
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
@@ -137,17 +132,30 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.stenograf.app.data.repo.TranscriptSearchHit
 import java.io.File
 
-private data class PendingSafSave(val recordingId: Long, val format: ExportFormat?)
+private data class PendingSafSave(
+    val recordingId: Long,
+    val format: ExportFormat?,
+    val clipStartMs: Long = -1L,
+    val clipEndMs: Long = -1L
+)
 
 private val pendingSafSaveSaver = listSaver<PendingSafSave?, Any>(
     save = { pending ->
-        if (pending == null) emptyList() else listOf(pending.recordingId, pending.format?.name.orEmpty())
+        if (pending == null) emptyList()
+        else listOf(pending.recordingId, pending.format?.name.orEmpty(), pending.clipStartMs, pending.clipEndMs)
     },
     restore = { values ->
-        PendingSafSave(values[0] as Long, ExportFormat.entries.firstOrNull { it.name == values[1] })
+        PendingSafSave(
+            recordingId = values[0] as Long,
+            format = ExportFormat.entries.firstOrNull { it.name == values[1] },
+            clipStartMs = (values.getOrNull(2) as? Long) ?: -1L,
+            clipEndMs = (values.getOrNull(3) as? Long) ?: -1L
+        )
     }
 )
 
@@ -298,6 +306,21 @@ private fun StenografRoot(
     var selectedFolderId by rememberSaveable { mutableStateOf<Long?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(RecordingSort.DATE_DESC) }
+    var transcriptSearchHits by remember { mutableStateOf<List<TranscriptSearchHit>>(emptyList()) }
+    var isSearchingTranscripts by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedFolderId, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.length < 2) {
+            transcriptSearchHits = emptyList()
+            isSearchingTranscripts = false
+            return@LaunchedEffect
+        }
+        isSearchingTranscripts = true
+        delay(160L)
+        transcriptSearchHits = app.repository.searchTranscriptHits(selectedFolderId, q)
+        isSearchingTranscripts = false
+    }
 
     var importJob by remember { mutableStateOf<Job?>(null) }
     var importProgress by remember { mutableStateOf<ProcessingStatus?>(null) }
@@ -315,6 +338,7 @@ private fun StenografRoot(
     }
     var storageRefreshTick by remember { mutableIntStateOf(0) }
     var isCheckingUpdates by remember { mutableStateOf(false) }
+    var isExportingClip by remember { mutableStateOf(false) }
 
     val activeFolderForNew = selectedFolderId?.takeIf { it > 0L }
 
@@ -584,7 +608,21 @@ private fun StenografRoot(
                 try {
                     val recording = app.repository.getRecording(pending.recordingId) ?: error(s.audioFileNotFound)
                     val format = pending.format
-                    if (format == null) {
+                    if (pending.clipStartMs >= 0L && pending.clipEndMs > pending.clipStartMs) {
+                        isExportingClip = true
+                        try {
+                            AudioClipExporter.exportMp3ClipToUri(
+                                context = context,
+                                sourceAudioPath = recording.audioPath,
+                                startMs = pending.clipStartMs,
+                                endMs = pending.clipEndMs,
+                                title = recording.title,
+                                destUri = uri
+                            )
+                        } finally {
+                            isExportingClip = false
+                        }
+                    } else if (format == null) {
                         TranscriptExporter.copyAudioFileToUri(context, File(recording.audioPath), uri)
                     } else {
                         TranscriptExporter.exportToUri(
@@ -733,6 +771,11 @@ private fun StenografRoot(
                 importJob?.cancel()
             },
             onOpenRecording = { id -> navController.navigate("detail/$id") },
+            onOpenRecordingAt = { id, seekMs, query ->
+                navController.navigate("detail/$id?seekMs=$seekMs&query=${Uri.encode(query)}")
+            },
+            transcriptSearchHits = transcriptSearchHits,
+            isSearchingTranscripts = isSearchingTranscripts,
             onRenameRecording = { rec, title ->
                 scope.launch { app.repository.renameRecording(rec.id, title) }
             },
@@ -801,7 +844,10 @@ private fun StenografRoot(
     }
     val speakerProfiles by remember(app) { app.repository.observeSpeakerProfiles() }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val liveUiState by RecordingForegroundService.uiState.collectAsStateWithLifecycle()
+    val isRecordingActiveFlow = remember {
+        RecordingForegroundService.uiState.map { it.isActive }.distinctUntilChanged()
+    }
+    val isRecordingActive by isRecordingActiveFlow.collectAsStateWithLifecycle(initialValue = false)
 
     val settingsPage: @Composable ((() -> Unit)?, Dp, () -> Unit) -> Unit = { onBack, bottomDockClearance, openModels ->
         SettingsScreen(
@@ -833,7 +879,7 @@ private fun StenografRoot(
             onSelectRecognitionAudioFilter = { filter -> scope.launch { app.preferences.setRecognitionAudioFilter(filter) } },
             onToggleAutoLearnSpeakers = { enabled -> scope.launch { app.preferences.setAutoLearnSpeakers(enabled) } },
             speakerProfiles = speakerProfiles,
-            isRecordingActive = liveUiState.isActive,
+            isRecordingActive = isRecordingActive,
             onEnrollPcmVoiceProfile = { name, tagOrPhone, pcmBytes, existingId ->
                 app.repository.enrollOrReinforceFromPcm16(
                     name = name,
@@ -857,6 +903,9 @@ private fun StenografRoot(
             },
             onDeleteVoiceProfile = { id ->
                 scope.launch { app.repository.deleteSpeakerProfile(id) }
+            },
+            onUpdateCustomVocabulary = { entries ->
+                scope.launch { app.preferences.setCustomVocabulary(entries) }
             },
             onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             onOpenModelManager = openModels,
@@ -967,10 +1016,10 @@ private fun StenografRoot(
     val navEntry by navController.currentBackStackEntryAsState()
     val onLibraryTabShell = navEntry?.destination?.route == "library"
     var librarySelectionMode by remember { mutableStateOf(false) }
-    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
+            val snackbarImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
@@ -979,7 +1028,7 @@ private fun StenografRoot(
                         start = Spacing.lg,
                         end = Spacing.lg,
                         top = Spacing.md,
-                        bottom = if (onLibraryTabShell && !librarySelectionMode && !keyboardVisible) 80.dp else Spacing.md
+                        bottom = if (onLibraryTabShell && !librarySelectionMode && !snackbarImeVisible) 82.dp else Spacing.md
                     )
             ) { data ->
                 Box(
@@ -1005,25 +1054,33 @@ private fun StenografRoot(
                 startDestination = "library",
                 modifier = Modifier.clipToBounds(),
                 enterTransition = {
-                    slideInHorizontally(Motion.screenTween()) { navigationDirection * it / 4 } + fadeIn(Motion.mediumTween())
+                    slideInHorizontally(Motion.screenTween()) { navigationDirection * it / 5 } + fadeIn(Motion.mediumTween())
                 },
                 exitTransition = {
-                    slideOutHorizontally(Motion.screenTween()) { -navigationDirection * it / 10 } + fadeOut(Motion.fastTween())
+                    slideOutHorizontally(Motion.screenTween()) { -navigationDirection * it / 12 } + fadeOut(Motion.exitTween())
                 },
                 popEnterTransition = {
-                    slideInHorizontally(Motion.screenTween()) { -navigationDirection * it / 10 } + fadeIn(Motion.fastTween())
+                    slideInHorizontally(Motion.screenTween()) { -navigationDirection * it / 12 } + fadeIn(Motion.fastTween())
                 },
                 popExitTransition = {
-                    slideOutHorizontally(Motion.screenTween()) { navigationDirection * it / 4 } + fadeOut(Motion.mediumTween())
+                    slideOutHorizontally(Motion.screenTween()) { navigationDirection * it / 5 } + fadeOut(Motion.exitTween())
                 }
             ) {
                 composable("library") {
                     val pager = rememberPagerState { 3 }
                     var scrollToTopRequest by remember { mutableIntStateOf(0) }
-                    val dockVisible = !(pager.currentPage == 0 && librarySelectionMode) && !keyboardVisible
-                    val dockClearance = 76.dp
+                    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                    val dockVisible = !(pager.currentPage == 0 && librarySelectionMode) && !imeVisible
+                    val dockClearance = 78.dp
                     val backdropLayer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
                     var backdropOrigin by remember { mutableStateOf(Offset.Zero) }
+                    val dockTabs = remember(s.recordingsTitle, extraStrings.modelsShort, s.settings) {
+                        listOf(
+                            LiquidGlassTab(s.recordingsTitle, Icons.Rounded.FolderOpen),
+                            LiquidGlassTab(extraStrings.modelsShort, Icons.Rounded.Layers),
+                            LiquidGlassTab(s.settings, Icons.Rounded.Settings)
+                        )
+                    }
                     val goToTab: (Int) -> Unit = { tab ->
                         scope.launch {
                             pager.animateScrollToPage(tab, animationSpec = Motion.tabSpring())
@@ -1033,7 +1090,7 @@ private fun StenografRoot(
                     Box(Modifier.fillMaxSize()) {
                         HorizontalPager(
                             state = pager,
-                            beyondViewportPageCount = 2,
+                            beyondViewportPageCount = 1,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .onGloballyPositioned { backdropOrigin = it.positionInRoot() }
@@ -1062,11 +1119,7 @@ private fun StenografRoot(
                             modifier = Modifier.align(Alignment.BottomCenter)
                         ) {
                             VantaLiquidGlassDock(
-                                tabs = listOf(
-                                    LiquidGlassTab(s.recordingsTitle, Icons.Rounded.FolderOpen),
-                                    LiquidGlassTab(extraStrings.modelsShort, Icons.Rounded.Layers),
-                                    LiquidGlassTab(s.settings, Icons.Rounded.Settings)
-                                ),
+                                tabs = dockTabs,
                                 pagePositionProvider = { pager.currentPage + pager.currentPageOffsetFraction },
                                 settledIndex = pager.settledPage,
                                 onSelect = { tab ->
@@ -1154,10 +1207,22 @@ private fun StenografRoot(
                 }
 
                 composable(
-                    route = "detail/{recordingId}",
-                    arguments = listOf(navArgument("recordingId") { type = NavType.LongType })
+                    route = "detail/{recordingId}?seekMs={seekMs}&query={query}",
+                    arguments = listOf(
+                        navArgument("recordingId") { type = NavType.LongType },
+                        navArgument("seekMs") {
+                            type = NavType.LongType
+                            defaultValue = -1L
+                        },
+                        navArgument("query") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        }
+                    )
                 ) { backStackEntry ->
                     val recId = backStackEntry.arguments?.getLong("recordingId") ?: 0L
+                    val initialSeekMs = backStackEntry.arguments?.getLong("seekMs") ?: -1L
+                    val initialSearchQuery = backStackEntry.arguments?.getString("query").orEmpty()
                     val recordingFlow = remember(recId, app) { app.repository.observeRecording(recId) }
                     val recording by recordingFlow.collectAsStateWithLifecycle(initialValue = null)
                     val paragraphFlow = remember(recId, app) { app.repository.observeParagraphs(recId) }
@@ -1330,7 +1395,48 @@ private fun StenografRoot(
                                     enrollVoiceprint = enrollVoiceprint
                                 )
                             }
-                        }
+                        },
+                        isExportingClip = isExportingClip,
+                        onPreviewClipRange = { startMs, endMs ->
+                            player.previewRange(startMs, endMs)
+                        },
+                        onShareAudioClip = { startMs, endMs ->
+                            val rec = recording
+                            if (rec != null && rec.audioPath.isNotBlank() && !isExportingClip) {
+                                scope.launch {
+                                    isExportingClip = true
+                                    try {
+                                        val clipFile = AudioClipExporter.exportMp3Clip(
+                                            context = context,
+                                            sourceAudioPath = rec.audioPath,
+                                            startMs = startMs,
+                                            endMs = endMs,
+                                            title = rec.title
+                                        )
+                                        TranscriptExporter.shareFile(context, clipFile, "audio/mpeg", s.shareAudio)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: Exception) {
+                                        snackbarHostState.showSnackbar(failure.message ?: s.exportError)
+                                    } finally {
+                                        isExportingClip = false
+                                    }
+                                }
+                            }
+                        },
+                        onSaveAudioClipAs = { startMs, endMs ->
+                            val rec = recording
+                            if (rec != null && rec.audioPath.isNotBlank() && !isExportingClip) {
+                                val suggested = AudioClipExporter.suggestedClipFileName(rec.title, startMs, endMs)
+                                launchSafSave(
+                                    PendingSafSave(rec.id, null, clipStartMs = startMs, clipEndMs = endMs),
+                                    suggested,
+                                    "audio/mpeg"
+                                )
+                            }
+                        },
+                        initialSeekMs = initialSeekMs,
+                        initialSearchQuery = initialSearchQuery
                     )
                 }
 

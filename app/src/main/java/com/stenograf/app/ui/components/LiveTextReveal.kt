@@ -1,6 +1,7 @@
 package com.stenograf.app.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -13,9 +14,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import com.stenograf.app.ui.theme.Motion
 
-private const val InitialOpacity = 0.26f
+private const val InitialOpacity = 0.42f
 
-/** Fades newly written or corrected text while keeping the existing words at full opacity. */
+/** Smoothly glides newly recognized words into full opacity while keeping committed words steady. */
 @Composable
 internal fun rememberLiveTextReveal(
     source: AnnotatedString,
@@ -33,13 +34,15 @@ internal fun rememberLiveTextReveal(
         val hasNewText = boundary < spokenText.length
         opacity.snapTo(if (hasNewText) InitialOpacity else 1f)
         revealedText = RevealedText(spokenText, boundary)
-        if (hasNewText) opacity.animateTo(1f, Motion.mediumTween())
+        if (hasNewText) {
+            opacity.animateTo(1f, tween(durationMillis = 170, easing = Motion.EmphasizedDecelerate))
+        }
     }
 
     val pendingChange = revealedText.text != spokenText
     val alpha = if (pendingChange) InitialOpacity else opacity.value
     val from = if (pendingChange) revealStart(revealedText.text, spokenText) else revealedText.start
-    if (alpha >= 1f || from >= spokenText.length) return source
+    if (alpha >= 0.995f || from >= spokenText.length) return source
 
     fun Color.faded() = if (this == Color.Unspecified) this else copy(alpha = this.alpha * alpha)
     return buildAnnotatedString {
@@ -49,7 +52,11 @@ internal fun rememberLiveTextReveal(
             val first = maxOf(span.start, from)
             val last = minOf(span.end, spokenText.length)
             if (first < last) {
-                addStyle(span.item.copy(color = span.item.color.faded(), background = span.item.background.faded()), first, last)
+                addStyle(
+                    span.item.copy(color = span.item.color.faded(), background = span.item.background.faded()),
+                    first,
+                    last
+                )
             }
         }
     }

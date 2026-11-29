@@ -1,11 +1,18 @@
 package com.stenograf.app.ui.screens
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,11 +37,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,12 +55,6 @@ import com.stenograf.app.data.model.FolderEntity
 import com.stenograf.app.data.model.RecordingEntity
 import com.stenograf.app.data.model.RecordingStatus
 import com.stenograf.app.i18n.AppStrings
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import com.stenograf.app.ui.components.VantaSelectionMark
 import com.stenograf.app.ui.components.parseFolderColor
 import com.stenograf.app.ui.theme.LocalStenografColors
@@ -81,7 +85,7 @@ internal fun LibraryFolderTab(
         label = "tab_text"
     )
     val badgeBg by animateColorAsState(
-        targetValue = if (selected) colors.accent else colors.surfaceRecessed,
+        targetValue = if (selected) colors.accent else colors.surfaceElevated,
         animationSpec = Motion.fastTween(),
         label = "tab_badge_bg"
     )
@@ -91,17 +95,24 @@ internal fun LibraryFolderTab(
         label = "tab_badge_text"
     )
     val tabBackground by animateColorAsState(
-        targetValue = if (selected) colors.accentSoft else colors.surfaceRecessed.copy(alpha = 0.55f),
-        animationSpec = Motion.mediumTween(),
+        targetValue = if (selected) colors.accentSoft else colors.surfaceRecessed.copy(alpha = 0.72f),
+        animationSpec = Motion.fastTween(),
         label = "folder_background"
     )
+    val tabBorder by animateColorAsState(
+        targetValue = if (selected) colors.accent.copy(alpha = 0.42f) else colors.borderStrong.copy(alpha = if (colors.isDark) 0.32f else 0.65f),
+        animationSpec = Motion.fastTween(),
+        label = "folder_border"
+    )
+    val pillShape = remember { RoundedCornerShape(Radius.pill) }
 
     Row(
         modifier = Modifier
-            .height(44.dp)
-            .pressScale()
-            .clip(RoundedCornerShape(Radius.pill))
+            .height(40.dp)
+            .pressScale(pressedScale = 0.96f)
+            .clip(pillShape)
             .background(tabBackground)
+            .border(0.75.dp, tabBorder, pillShape)
             .combinedClickable(role = Role.Tab, onClick = onClick, onLongClick = onLongClick)
             .semantics { this.selected = selected }
             .padding(horizontal = Spacing.md),
@@ -119,7 +130,9 @@ internal fun LibraryFolderTab(
         Text(
             text = label,
             color = contentColor,
-            style = VantaType.rowLabel,
+            style = VantaType.rowLabel.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -129,9 +142,9 @@ internal fun LibraryFolderTab(
                 color = badgeText,
                 style = VantaType.monoBadge,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(Radius.pill))
+                    .clip(pillShape)
                     .background(badgeBg)
-                    .padding(horizontal = Spacing.xs, vertical = 1.dp)
+                    .padding(horizontal = 6.dp, vertical = 1.5.dp)
             )
         }
     }
@@ -177,7 +190,7 @@ internal fun RecordingCard(
     val folderColor = folder?.let { parseFolderColor(it.colorHex, colors.accent) } ?: colors.accent
     val avatarBg = when {
         warning != null -> colors.warningSoft
-        folder != null -> folderColor.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+        folder != null -> folderColor.copy(alpha = if (colors.isDark) 0.20f else 0.13f)
         else -> colors.accentSoft
     }
     val avatarTint = when {
@@ -190,33 +203,46 @@ internal fun RecordingCard(
         animationSpec = Motion.fastTween(),
         label = "rec_row_bg"
     )
+    val rowBorder by animateColorAsState(
+        targetValue = when {
+            selected -> colors.accent.copy(alpha = 0.55f)
+            colors.isDark -> colors.borderStrong.copy(alpha = 0.36f)
+            else -> colors.border
+        },
+        animationSpec = Motion.fastTween(),
+        label = "rec_row_border"
+    )
 
-    val cardShape = RoundedCornerShape(Radius.md)
+    val cardShape = remember { RoundedCornerShape(Radius.lg) }
+    val avatarShape = remember { RoundedCornerShape(Radius.sm) }
+
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .padding(horizontal = Spacing.md, vertical = 3.5.dp)
+            .pressScale(enabled = !removing, pressedScale = 0.988f)
             .clip(cardShape)
             .background(rowBg)
-            .border(0.75.dp, if (selected) colors.accent.copy(alpha = 0.42f) else colors.border, cardShape)
+            .border(0.75.dp, rowBorder, cardShape)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(enabled = !removing, onClick = onClick, onLongClick = onLongClick)
                 .semantics { if (selectionMode) this.selected = selected }
-                .padding(start = 12.dp, end = 4.dp, top = 11.dp, bottom = 11.dp),
+                .padding(start = 13.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.Top
         ) {
             Box(
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(42.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(Radius.sm))
-                        .background(avatarBg),
+                        .size(42.dp)
+                        .clip(avatarShape)
+                        .background(avatarBg)
+                        .border(0.6.dp, avatarTint.copy(alpha = if (colors.isDark) 0.24f else 0.18f), avatarShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -226,10 +252,14 @@ internal fun RecordingCard(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                if (selectionMode) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = selectionMode,
+                    enter = scaleIn(Motion.tactileSpring(), initialScale = 0.5f) + fadeIn(Motion.fastTween()),
+                    exit = scaleOut(Motion.fastTween(), targetScale = 0.5f) + fadeOut(Motion.fastTween()),
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                ) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
                             .clip(CircleShape)
                             .background(colors.surface)
                             .padding(1.5.dp)
@@ -239,11 +269,11 @@ internal fun RecordingCard(
                 }
             }
 
-            Spacer(Modifier.width(11.dp))
+            Spacer(Modifier.width(12.dp))
 
             Column(
                 modifier = Modifier.weight(1f).padding(top = 1.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -324,7 +354,11 @@ internal fun RecordingCard(
                 }
 
                 if (warning != null) {
-                    Text(warning, color = colors.warning, style = VantaType.bodySmall)
+                    Text(
+                        text = warning,
+                        color = colors.warning,
+                        style = VantaType.bodySmall.copy(fontWeight = FontWeight.Medium)
+                    )
                 }
             }
 
@@ -332,15 +366,16 @@ internal fun RecordingCard(
                 val menuInteraction = remember { MutableInteractionSource() }
                 val pressed by menuInteraction.collectIsPressedAsState()
                 val focused by menuInteraction.collectIsFocusedAsState()
-                val shape = RoundedCornerShape(Radius.sm)
+                val shape = remember { RoundedCornerShape(Radius.sm) }
                 val menuBackground by animateColorAsState(
-                    targetValue = if (pressed) colors.surfaceHighlight else colors.surfaceRecessed,
+                    targetValue = if (pressed) colors.surfaceHighlight else colors.surfaceRecessed.copy(alpha = 0.85f),
                     animationSpec = Motion.fastTween(),
                     label = "recording_menu_background"
                 )
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
+                        .pressScale(enabled = !removing, pressedScale = 0.90f)
                         .clickable(
                             interactionSource = menuInteraction,
                             indication = null,
@@ -354,7 +389,11 @@ internal fun RecordingCard(
                             .size(30.dp)
                             .clip(shape)
                             .background(menuBackground)
-                            .border(1.dp, if (focused) colors.accent else Color.Transparent, shape),
+                            .border(
+                                0.75.dp,
+                                if (focused) colors.accent else colors.borderStrong.copy(alpha = 0.25f),
+                                shape
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(

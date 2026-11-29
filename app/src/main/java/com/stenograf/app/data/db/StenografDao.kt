@@ -19,6 +19,19 @@ data class RecordingBookmarkCount(
     val bookmarkCount: Int
 )
 
+data class TranscriptSearchRow(
+    val paragraphId: Long,
+    val recordingId: Long,
+    val recordingTitle: String,
+    val recordingCreatedAtMs: Long,
+    val folderId: Long?,
+    val paragraphText: String,
+    val wordsJson: String,
+    val startSec: Float,
+    val endSec: Float,
+    val speaker: String?
+)
+
 @Dao
 interface StenografDao {
     // --- Folders ---
@@ -106,6 +119,27 @@ interface StenografDao {
 
     @Query("SELECT * FROM paragraphs WHERE recordingId = :recordingId ORDER BY orderIndex ASC, id ASC")
     suspend fun getParagraphs(recordingId: Long): List<ParagraphEntity>
+
+    @Query(
+        """
+        SELECT p.id AS paragraphId,
+               p.recordingId AS recordingId,
+               r.title AS recordingTitle,
+               r.createdAtMs AS recordingCreatedAtMs,
+               r.folderId AS folderId,
+               p.text AS paragraphText,
+               p.wordsJson AS wordsJson,
+               p.startSec AS startSec,
+               p.endSec AS endSec,
+               p.speaker AS speaker
+        FROM paragraphs p
+        INNER JOIN recordings r ON r.id = p.recordingId
+        WHERE (:folderId IS NULL OR (:folderId = -1 AND r.folderId IS NULL) OR r.folderId = :folderId)
+          AND p.text != ''
+        ORDER BY r.createdAtMs DESC, p.startSec ASC
+        """
+    )
+    suspend fun getSearchableTranscriptRows(folderId: Long?): List<TranscriptSearchRow>
 
     @Insert
     suspend fun insertParagraph(paragraph: ParagraphEntity): Long

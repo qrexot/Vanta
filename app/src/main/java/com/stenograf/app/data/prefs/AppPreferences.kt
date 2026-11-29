@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.stenograf.app.asr.CustomVocabEntry
+import com.stenograf.app.asr.CustomVocabularyEngine
 import com.stenograf.app.asr.GroqAsrClient
 import com.stenograf.app.asr.TranscriptReviewModel
 import com.stenograf.app.data.model.AudioFormat
@@ -58,7 +60,8 @@ data class AppSettings(
     val speakerDiarization: Boolean = true,
     val neuralNoiseSuppression: Boolean = true,
     val fastEnhancer: Boolean = false,
-    val autoLearnSpeakers: Boolean = true
+    val autoLearnSpeakers: Boolean = true,
+    val customVocabulary: List<CustomVocabEntry> = emptyList()
 ) {
     val recognitionAudioFilter: RecognitionAudioFilter
         get() = when {
@@ -92,6 +95,7 @@ class AppPreferences(private val context: Context) {
         val NEURAL_NOISE_SUPPRESSION = booleanPreferencesKey("neural_noise_suppression")
         val FAST_ENHANCER = booleanPreferencesKey("fast_enhancer")
         val AUTO_LEARN_SPEAKERS = booleanPreferencesKey("auto_learn_speakers")
+        val CUSTOM_VOCABULARY = stringPreferencesKey("custom_vocabulary_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -126,7 +130,10 @@ class AppPreferences(private val context: Context) {
                 ?: prefs[booleanPreferencesKey("gemini_speaker_diarization")] ?: true,
             neuralNoiseSuppression = prefs[Keys.NEURAL_NOISE_SUPPRESSION] ?: true,
             fastEnhancer = prefs[Keys.FAST_ENHANCER] ?: false,
-            autoLearnSpeakers = prefs[Keys.AUTO_LEARN_SPEAKERS] ?: true
+            autoLearnSpeakers = prefs[Keys.AUTO_LEARN_SPEAKERS] ?: true,
+            customVocabulary = CustomVocabularyEngine.decode(prefs[Keys.CUSTOM_VOCABULARY]).also {
+                CustomVocabularyEngine.updateActive(it)
+            }
         )
     }
 
@@ -208,6 +215,12 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setAutoLearnSpeakers(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_LEARN_SPEAKERS] = enabled }
+    }
+
+    suspend fun setCustomVocabulary(entries: List<CustomVocabEntry>) {
+        CustomVocabularyEngine.updateActive(entries)
+        val encoded = CustomVocabularyEngine.encode(entries)
+        context.dataStore.edit { it[Keys.CUSTOM_VOCABULARY] = encoded }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

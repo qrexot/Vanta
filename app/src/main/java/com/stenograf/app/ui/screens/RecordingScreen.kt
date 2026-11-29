@@ -9,7 +9,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -48,7 +52,6 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Edit
@@ -79,6 +82,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
@@ -456,7 +464,10 @@ internal fun RecordingScreen(
                             ) {
                                 AnimatedContent(
                                     targetState = state.isPaused,
-                                    transitionSpec = { fadeIn(Motion.fastTween()) togetherWith fadeOut(Motion.fastTween()) },
+                                    transitionSpec = {
+                                        (fadeIn(Motion.fastTween()) + scaleIn(Motion.tactileSpring(), initialScale = 0.88f)) togetherWith
+                                            (fadeOut(Motion.fastTween()) + scaleOut(Motion.fastTween(), targetScale = 0.88f))
+                                    },
                                     label = "pause_resume_content"
                                 ) { paused ->
                                     Row(
@@ -518,8 +529,8 @@ internal fun RecordingScreen(
                     // Fullscreen Teleprompter Auto-hiding Floating HUD
                     AnimatedVisibility(
                         visible = teleprompterHudVisible,
-                        enter = fadeIn(Motion.fastTween()),
-                        exit = fadeOut(Motion.fastTween()),
+                        enter = slideInVertically(Motion.mediumTween()) { it / 2 } + fadeIn(Motion.fastTween()),
+                        exit = slideOutVertically(Motion.fastTween()) { it / 2 } + fadeOut(Motion.fastTween()),
                         modifier = Modifier
                             .navigationBarsPadding()
                             .padding(bottom = Spacing.lg)
@@ -741,14 +752,23 @@ internal fun RecordingScreen(
                             )
                         }
 
-                        // Tier 2: Recessed Studio Acoustic Monitor Band
+                        // Tier 2: Studio Acoustic Monitor Band with subtle live state border
+                        val monitorBorder by animateColorAsState(
+                            targetValue = when {
+                                state.isPaused -> colors.warning.copy(alpha = 0.36f)
+                                state.isActive && !state.isFinishing -> colors.liveRed.copy(alpha = 0.32f)
+                                else -> colors.borderStrong.copy(alpha = 0.45f)
+                            },
+                            animationSpec = Motion.mediumTween(),
+                            label = "monitor_border"
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(Radius.lg))
-                                .background(colors.surfaceRecessed)
-                                .border(0.75.dp, colors.border, RoundedCornerShape(Radius.lg))
-                                .padding(horizontal = Spacing.md, vertical = if (compactHeight) 8.dp else 12.dp),
+                                .background(colors.surface)
+                                .border(0.85.dp, monitorBorder, RoundedCornerShape(Radius.lg))
+                                .padding(horizontal = Spacing.md, vertical = if (compactHeight) 9.dp else 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(Spacing.md)
                         ) {
@@ -851,6 +871,49 @@ internal fun RecordingScreen(
                                 }
                             }
                         }
+
+                        // Pinned studio live controls strip (stays accessible, never scrolls away into subtitles)
+                        if (state.isActive && !state.isFinishing) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StatusPill(
+                                    label = when {
+                                        state.liveAiWorking -> if (russian) "ИИ проверяет…" else "AI reviewing…"
+                                        state.liveAiEnabled -> if (russian) "Live AI · Вкл" else "Live AI · On"
+                                        else -> "Live AI"
+                                    },
+                                    dotColor = when {
+                                        state.liveAiWorking -> colors.warning
+                                        state.liveAiEnabled -> colors.success
+                                        else -> null
+                                    },
+                                    containerColor = if (state.liveAiEnabled) colors.accentSoft else colors.surface,
+                                    contentColor = if (state.liveAiEnabled) colors.accent else colors.textSecondary,
+                                    onClick = {
+                                        haptics.tick()
+                                        if (state.liveAiEnabled) onSetLiveAiEnabled(false, liveAiModel)
+                                        else if (hasCloudKey) confirmLiveAi = true
+                                        else onOpenGroqSettings()
+                                    }
+                                )
+                                if (!state.isGroqEngine && state.languagePresetId != "ru_only") {
+                                    StatusPill(
+                                        label = if (russian) "Только RU" else "RU only",
+                                        containerColor = colors.surface,
+                                        contentColor = colors.textSecondary,
+                                        onClick = {
+                                            haptics.tick()
+                                            onSwitchLanguagePreset("ru_only")
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -924,53 +987,29 @@ internal fun RecordingScreen(
                         }
                     }
 
-                    if (!fullScreen && state.isActive && !state.isFinishing) {
-                        item(key = "live_ai_controls") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                StatusPill(
-                                    label = when {
-                                        state.liveAiWorking -> if (russian) "ИИ проверяет…" else "AI reviewing…"
-                                        state.liveAiEnabled -> if (russian) "ИИ включён" else "AI on"
-                                        else -> if (russian) "ИИ в записи" else "Live AI"
-                                    },
-                                    containerColor = if (state.liveAiEnabled) colors.accentSoft else colors.surface,
-                                    onClick = {
-                                        if (state.liveAiEnabled) onSetLiveAiEnabled(false, liveAiModel)
-                                        else if (hasCloudKey) confirmLiveAi = true
-                                        else onOpenGroqSettings()
-                                    }
-                                )
-                                if (!state.isGroqEngine && state.languagePresetId != "ru_only") {
-                                    StatusPill(
-                                        label = if (russian) "Только русский" else "Russian only",
-                                        onClick = {
-                                            haptics.tick()
-                                            onSwitchLanguagePreset("ru_only")
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
+                    val hasLiveDraft = draftWords.isNotEmpty() || state.tailWords.isNotEmpty()
                     items(state.committedParagraphs, key = { "${it.orderIndex}_${it.id}" }) { para ->
-                        val canReview = !fullScreen && !state.isFinishing &&
-                            para.id != state.committedParagraphs.lastOrNull()?.id && para.endSec > para.startSec
+                        val isLatestCommitted = para.id == state.committedParagraphs.lastOrNull()?.id
+                        val canReview = !fullScreen && !state.isFinishing && !isLatestCommitted && para.endSec > para.startSec
+                        val historyDim = if (fullScreen && (hasLiveDraft || !isLatestCommitted)) 0.60f else 1f
                         Column(
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = Motion.mediumTween(),
-                                fadeOutSpec = null,
-                                placementSpec = null
-                            ).then(
-                                if (canReview) Modifier.fillMaxWidth().clickable(
-                                    onClickLabel = if (russian) "Распознать блок заново" else "Recognize block again"
-                                ) { haptics.tick(); reviewBlock = para } else Modifier
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                            modifier = Modifier
+                                .animateItem(
+                                    fadeInSpec = Motion.mediumTween(),
+                                    fadeOutSpec = null,
+                                    placementSpec = null
+                                )
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = historyDim }
+                                .clip(RoundedCornerShape(Radius.md))
+                                .then(
+                                    if (canReview) Modifier.clickable(
+                                        onClickLabel = if (russian) "Распознать блок заново" else "Recognize block again"
+                                    ) { haptics.tick(); reviewBlock = para } else Modifier
+                                )
+                                .padding(vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             if (para.isBookmark) {
                                 Row(
                                     modifier = Modifier
@@ -1000,7 +1039,7 @@ internal fun RecordingScreen(
                                 }
                             }
                             val speakerLabel = para.speaker ?: s.unclearSpeaker.takeIf { state.speakerDiarization }
-                            if (showTimestamps || speakerLabel != null || canReview) {
+                            if (showTimestamps || speakerLabel != null) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1016,15 +1055,6 @@ internal fun RecordingScreen(
                                             style = VantaType.monoMetric
                                         )
                                     }
-                                    if (canReview) {
-                                        Spacer(Modifier.weight(1f))
-                                        Icon(
-                                            Icons.Rounded.AutoFixHigh,
-                                            contentDescription = null,
-                                            tint = colors.textMuted,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
                                 }
                             }
                             Text(
@@ -1035,12 +1065,12 @@ internal fun RecordingScreen(
                         }
                     }
 
-                    if (draftWords.isNotEmpty() || state.tailWords.isNotEmpty()) {
+                    if (hasLiveDraft) {
                         item(key = "live_draft") {
                             val liveAnnotated = remember(draftWords, state.tailWords, colors) {
                                 buildAnnotatedString {
                                     if (draftWords.isNotEmpty()) {
-                                        withStyle(SpanStyle(color = colors.textPrimary, background = colors.accentSoft)) {
+                                        withStyle(SpanStyle(color = colors.textPrimary)) {
                                             append(AsrTextFormatter.joinWords(draftWords))
                                         }
                                     }
@@ -1055,14 +1085,51 @@ internal fun RecordingScreen(
                                 }
                             }
                             val revealed = rememberLiveTextReveal(liveAnnotated, colors.textPrimary, animateInitial = true)
-                            Text(
-                                text = if (state.isPaused || state.isFinishing) revealed else buildAnnotatedString {
-                                    append(revealed)
-                                    appendInlineContent("live_cursor", alternateText = "\u200b")
-                                },
-                                inlineContent = liveCursorContent,
-                                style = transcriptStyle
-                            )
+                            val accentBarColor = if (state.isPaused) colors.warning else colors.accent
+                            val captionShape = remember { RoundedCornerShape(Radius.md) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(captionShape)
+                                    .background(colors.surface.copy(alpha = if (fullScreen) 0.55f else 0.80f))
+                                    .border(0.75.dp, accentBarColor.copy(alpha = 0.24f), captionShape)
+                                    .drawBehind {
+                                        val barW = 2.75.dp.toPx()
+                                        drawRoundRect(
+                                            color = accentBarColor,
+                                            topLeft = Offset(0f, 8.dp.toPx()),
+                                            size = Size(barW, (size.height - 16.dp.toPx()).coerceAtLeast(0f)),
+                                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                                        )
+                                    }
+                                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(accentBarColor)
+                                    )
+                                    Text(
+                                        text = if (state.isPaused) s.recordingPaused else (if (russian) "В эфире" else "Live"),
+                                        color = accentBarColor,
+                                        style = VantaType.monoBadge
+                                    )
+                                }
+                                Text(
+                                    text = if (state.isPaused || state.isFinishing) revealed else buildAnnotatedString {
+                                        append(revealed)
+                                        appendInlineContent("live_cursor", alternateText = "​")
+                                    },
+                                    inlineContent = liveCursorContent,
+                                    style = transcriptStyle
+                                )
+                            }
                         }
                     }
                 }
