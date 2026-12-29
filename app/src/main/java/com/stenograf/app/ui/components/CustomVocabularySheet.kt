@@ -18,9 +18,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -75,7 +75,7 @@ fun CustomVocabularySheet(
         } else {
             "Surnames, acronyms, and terms are auto-corrected in transcripts and passed into Groq Whisper context."
         },
-        headerIcon = Icons.Rounded.MenuBook
+        headerIcon = Icons.AutoMirrored.Rounded.MenuBook
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),

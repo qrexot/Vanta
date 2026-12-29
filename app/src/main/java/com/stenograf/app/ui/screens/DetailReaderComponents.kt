@@ -22,14 +22,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -39,21 +40,21 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SaveAlt
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -303,8 +304,7 @@ internal fun DetailDocHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = Spacing.xs, bottom = Spacing.xs)
-            .vantaSurfaceCard(colors, radius = Radius.lg, elevated = false)
-            .padding(Spacing.lg),
+            .padding(horizontal = Spacing.sm, vertical = Spacing.md),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
         Text(
@@ -368,20 +368,15 @@ private fun ReaderToggleChip(
         animationSpec = Motion.fastTween(),
         label = "reader_chip_bg"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (active) colors.accent.copy(alpha = 0.4f) else colors.border,
-        animationSpec = Motion.fastTween(),
-        label = "reader_chip_border"
-    )
     val tint = if (active) colors.accent else colors.textSecondary
-    val shape = RoundedCornerShape(Radius.pill)
+    val shape = RoundedCornerShape(Radius.sm)
     Row(
         modifier = Modifier
             .pressScale(pressedScale = 0.95f)
             .clip(shape)
             .background(bg)
-            .border(0.75.dp, borderColor, shape)
             .clickable(onClick = onClick)
+            .heightIn(min = 38.dp)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -695,6 +690,7 @@ internal fun ParagraphBlock(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VantaAudioPlayerDock(
     playerState: State<PlayerState>,
@@ -760,7 +756,7 @@ internal fun VantaAudioPlayerDock(
             onSeekToMs = onSeekToMs
         )
 
-        // Expandable inline segmented speed strip (replaces ugly DropdownMenu)
+        // Inline speed selector
         AnimatedVisibility(
             visible = showSpeedStrip,
             enter = expandVertically(Motion.fastTween()) + fadeIn(Motion.fastTween()),
@@ -771,7 +767,6 @@ internal fun VantaAudioPlayerDock(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(Radius.pill))
                     .background(colors.surfaceRecessed)
-                    .border(0.75.dp, colors.border, RoundedCornerShape(Radius.pill))
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
@@ -799,23 +794,21 @@ internal fun VantaAudioPlayerDock(
             }
         }
 
-        // Timecodes + Speed & Loudness Boost Pills
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = AsrTextFormatter.formatDurationMs(state.positionMs),
-                color = colors.textPrimary,
-                style = VantaType.monoMetric
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                verticalAlignment = Alignment.CenterVertically
+        // Keep long timestamps visible even with translated filter names.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(AsrTextFormatter.formatDurationMs(state.positionMs), color = colors.textPrimary,
+                style = VantaType.monoMetric)
+            Text(AsrTextFormatter.formatDurationMs(duration), color = colors.textSecondary,
+                style = VantaType.monoMetric)
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xxs)
             ) {
                 if (filterLabel != null) StatusPill(
                     label = filterLabel,
+                    modifier = Modifier.widthIn(max = 154.dp),
                     containerColor = colors.accentSoft,
                     contentColor = colors.accent,
                     onClick = onOpenAudioFilters
@@ -834,11 +827,6 @@ internal fun VantaAudioPlayerDock(
                     onClick = onToggleLoudnessBoost
                 )
             }
-            Text(
-                text = AsrTextFormatter.formatDurationMs(duration),
-                color = colors.textSecondary,
-                style = VantaType.monoMetric
-            )
         }
 
         // Studio Transport Controls

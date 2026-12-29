@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,28 +25,32 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Hearing
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MicNone
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.FormatSize
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.MicNone
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,16 +64,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -81,30 +85,30 @@ import com.stenograf.app.asr.TinyAsrCatalog
 import com.stenograf.app.data.model.AudioFormat
 import com.stenograf.app.data.model.SpeakerProfileEntity
 import com.stenograf.app.data.prefs.AppSettings
-import com.stenograf.app.data.prefs.RecognitionAudioFilter
 import com.stenograf.app.data.prefs.AsrEngineMode
+import com.stenograf.app.data.prefs.RecognitionAudioFilter
 import com.stenograf.app.data.prefs.ThemeMode
 import com.stenograf.app.data.repo.StorageBreakdown
 import com.stenograf.app.i18n.AppLanguage
 import com.stenograf.app.i18n.AppLocaleManager
 import com.stenograf.app.i18n.LocalExtraStrings
 import com.stenograf.app.i18n.LocalStrings
-import com.stenograf.app.ui.components.GlassScaffold
 import com.stenograf.app.ui.components.SectionHeader
 import com.stenograf.app.ui.components.SegmentedStorageBar
 import com.stenograf.app.ui.components.StorageSegment
 import com.stenograf.app.ui.components.VantaDangerButton
 import com.stenograf.app.ui.components.VantaInfoCallout
+import com.stenograf.app.ui.components.VantaScaffold
 import com.stenograf.app.ui.components.VantaTonalButton
 import com.stenograf.app.ui.components.VantaTopBar
 import com.stenograf.app.ui.components.formatStorageSize
-import kotlinx.coroutines.launch
 import com.stenograf.app.ui.theme.LocalStenografColors
 import com.stenograf.app.ui.theme.Radius
 import com.stenograf.app.ui.theme.Spacing
 import com.stenograf.app.ui.theme.VantaType
 import com.stenograf.app.ui.theme.pressScale
 import com.stenograf.app.ui.theme.rememberVantaHaptics
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -174,8 +178,12 @@ fun SettingsScreen(
     val selectedUiLang = AppLanguage.fromCode(settings.uiLanguageCode)
     val resolvedSystemLang = remember(settings.uiLanguageCode) { AppLocaleManager.resolveLanguage("system") }
     val currentPreset = TinyAsrCatalog.findPreset(settings.languagePresetId)
+    val isRu = (if (selectedUiLang == AppLanguage.SYSTEM) resolvedSystemLang else selectedUiLang) == AppLanguage.RU
+    var cloudExpanded by rememberSaveable(settings.asrEngineMode) {
+        mutableStateOf(settings.asrEngineMode == AsrEngineMode.GROQ_API || onBack != null)
+    }
 
-    GlassScaffold(
+    VantaScaffold(
         topBar = {
             VantaTopBar(
                 onBack = onBack,
@@ -189,7 +197,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(
                 start = Spacing.lg,
                 end = Spacing.lg,
-                top = overlayPadding.calculateTopPadding() + Spacing.xs,
+                top = overlayPadding.calculateTopPadding(),
                 bottom = Spacing.xxl + bottomDockClearance
             ),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm)
@@ -205,10 +213,8 @@ fun SettingsScreen(
                     }
                     SettingValueRow(
                         title = s.uiLanguageTitle,
-                        icon = Icons.Rounded.Translate,
-                        iconBg = Color(0xFF3390EC),
+                        icon = Icons.Outlined.Translate,
                         value = langValue,
-                        subtitle = s.uiLanguageSubtitle,
                         onClick = {
                             haptics.tick()
                             uiLangQuery = ""
@@ -218,8 +224,7 @@ fun SettingsScreen(
                     SettingsDivider()
                     SettingValueRow(
                         title = s.themeTitle,
-                        icon = Icons.Rounded.Palette,
-                        iconBg = Color(0xFF8E63E6),
+                        icon = Icons.Outlined.Palette,
                         value = settings.themeMode.label(s),
                         onClick = {
                             haptics.tick()
@@ -228,10 +233,9 @@ fun SettingsScreen(
                     )
                     SettingsDivider()
                     SettingSwitchRow(
-                        title = "${extra.fontStyleLabel}: ${extra.fontSerifLabel}",
-                        subtitle = "${extra.fontSansLabel} / ${extra.fontSerifLabel}",
-                        icon = Icons.Rounded.FormatSize,
-                        iconBg = Color(0xFF5C6BC0),
+                        title = if (isRu) "Шрифт с засечками" else extra.fontSerifLabel,
+                        subtitle = if (isRu) "Для чтения расшифровок" else extra.fontStyleLabel,
+                        icon = Icons.Outlined.FormatSize,
                         checked = settings.readerSerif,
                         onCheckedChange = {
                             haptics.tick()
@@ -255,16 +259,7 @@ fun SettingsScreen(
                             .padding(horizontal = Spacing.lg, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(Radius.sm))
-                                .background(colors.accentSoft)
-                                .border(0.75.dp, colors.accent.copy(alpha = 0.25f), RoundedCornerShape(Radius.sm)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Layers, contentDescription = null, tint = colors.accent, modifier = Modifier.size(19.dp))
-                        }
+                        SettingLeadingIcon(Icons.Outlined.Layers)
                         Spacer(Modifier.width(Spacing.md))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -288,241 +283,263 @@ fun SettingsScreen(
 
             // 2.5. Cloud AI Engine (Groq API BYOK)
             item(key = "sec_groq") {
-                SectionHeader("Groq API · Облачное распознавание")
+                SectionHeader(if (isRu) "Обработка речи" else "Speech processing")
                 SettingsCard {
                     SettingValueRow(
-                        title = "Движок распознавания",
-                        icon = Icons.Rounded.AutoAwesome,
-                        iconBg = Color(0xFF6366F1),
+                        title = if (isRu) "Распознавание" else "Recognition engine",
+                        icon = Icons.Outlined.Memory,
                         value = if (settings.asrEngineMode == AsrEngineMode.GROQ_API) {
                             "Groq API (${settings.groqModelId})"
                         } else {
-                            "Локально (TinyASR / GigaAM · Офлайн)"
+                            if (isRu) "На устройстве" else "On device"
                         },
-                        subtitle = "Выберите, через что идёт распознавание в реальном времени и импорте",
                         onClick = {
                             haptics.tick()
                             activeModal = SettingsModal.ENGINE
                         }
                     )
                     SettingsDivider()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = Spacing.lg, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.md)
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable {
+                                haptics.tick()
+                                showGroqKeyPlain = false
+                                cloudExpanded = !cloudExpanded
+                            }
+                            .heightIn(min = 60.dp)
+                            .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
+                        SettingLeadingIcon(Icons.Outlined.Cloud)
+                        Text(
+                            if (isRu) "Настройки Groq" else "Groq settings",
+                            style = VantaType.rowLabel, color = colors.textPrimary, modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            if (cloudExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = if (cloudExpanded) s.close else null,
+                            tint = colors.textMuted
+                        )
+                    }
+                    if (cloudExpanded) {
+                        SettingsDivider()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Spacing.lg, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.md)
                         ) {
-                            SettingLeadingIcon(icon = Icons.Rounded.Key, badgeColor = Color(0xFF0EA5E9))
-                            Spacer(Modifier.width(Spacing.md))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Groq API-ключ",
-                                    color = colors.textPrimary,
-                                    style = VantaType.rowLabel
-                                )
-                                Text(
-                                    text = "console.groq.com · API Keys",
-                                    color = colors.textSecondary,
-                                    style = VantaType.bodySmall
-                                )
-                            }
-                            val hasKey = groqKeyDraft.isNotBlank()
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(Radius.pill))
-                                    .background(if (hasKey) colors.successSoft else colors.surfaceRecessed)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = if (hasKey) "Задан" else "Не задан",
-                                    color = if (hasKey) colors.success else colors.textMuted,
-                                    style = VantaType.monoBadge
-                                )
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = groqKeyDraft,
-                            onValueChange = {
-                                groqKeyDraft = it
-                                verifyStatusText = null
-                                verifyStatusOk = false
-                                onUpdateGroqApiKey(it)
-                            },
-                            placeholder = { Text("Вставьте ключ gsk_…", color = colors.textMuted, style = VantaType.bodySmall) },
-                            singleLine = true,
-                            textStyle = VantaType.body.copy(color = colors.textPrimary),
-                            visualTransformation = if (showGroqKeyPlain) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(end = 4.dp)
+                                SettingLeadingIcon(icon = Icons.Outlined.Key)
+                                Spacer(Modifier.width(Spacing.md))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Groq API-ключ",
+                                        color = colors.textPrimary,
+                                        style = VantaType.rowLabel
+                                    )
+                                    Text(
+                                        text = "console.groq.com · API Keys",
+                                        color = colors.textSecondary,
+                                        style = VantaType.bodySmall
+                                    )
+                                }
+                                val hasKey = groqKeyDraft.isNotBlank()
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(Radius.pill))
+                                        .background(if (hasKey) colors.successSoft else colors.surfaceRecessed)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                val clip = clipboard.getText()?.text?.trim().orEmpty()
-                                                if (clip.isNotBlank()) {
-                                                    haptics.tick()
-                                                    groqKeyDraft = clip
-                                                    verifyStatusText = null
-                                                    verifyStatusOk = false
-                                                    onUpdateGroqApiKey(clip)
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center
+                                    Text(
+                                        text = if (hasKey) "Задан" else "Не задан",
+                                        color = if (hasKey) colors.success else colors.textMuted,
+                                        style = VantaType.monoBadge
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = groqKeyDraft,
+                                onValueChange = {
+                                    groqKeyDraft = it
+                                    verifyStatusText = null
+                                    verifyStatusOk = false
+                                    onUpdateGroqApiKey(it)
+                                },
+                                placeholder = { Text("Вставьте ключ gsk_…", color = colors.textMuted, style = VantaType.bodySmall) },
+                                singleLine = true,
+                                textStyle = VantaType.body.copy(color = colors.textPrimary),
+                                visualTransformation = if (showGroqKeyPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(end = 4.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ContentPaste,
-                                            contentDescription = "Вставить",
-                                            tint = colors.accent,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .clickable { showGroqKeyPlain = !showGroqKeyPlain },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (showGroqKeyPlain) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = null,
-                                            tint = colors.textMuted,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                    if (groqKeyDraft.isNotEmpty()) {
                                         Box(
                                             modifier = Modifier
                                                 .size(34.dp)
                                                 .clip(CircleShape)
                                                 .clickable {
-                                                    groqKeyDraft = ""
-                                                    verifyStatusText = null
-                                                    verifyStatusOk = false
-                                                    onUpdateGroqApiKey("")
+                                                    val clip = clipboard.getText()?.text?.trim().orEmpty()
+                                                    if (clip.isNotBlank()) {
+                                                        haptics.tick()
+                                                        groqKeyDraft = clip
+                                                        verifyStatusText = null
+                                                        verifyStatusOk = false
+                                                        onUpdateGroqApiKey(clip)
+                                                    }
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = "Очистить",
+                                                imageVector = Icons.Rounded.ContentPaste,
+                                                contentDescription = "Вставить",
+                                                tint = colors.accent,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .clickable { showGroqKeyPlain = !showGroqKeyPlain },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showGroqKeyPlain) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = null,
                                                 tint = colors.textMuted,
                                                 modifier = Modifier.size(17.dp)
                                             )
                                         }
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(Radius.md),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = colors.surfaceRecessed,
-                                unfocusedContainerColor = colors.surfaceRecessed,
-                                focusedBorderColor = colors.accent,
-                                unfocusedBorderColor = colors.borderStrong,
-                                focusedTextColor = colors.textPrimary,
-                                unfocusedTextColor = colors.textPrimary,
-                                cursorColor = colors.accent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            VantaTonalButton(
-                                label = if (isVerifyingKey) "Проверка ключа..." else "Проверить ключ и модели",
-                                enabled = groqKeyDraft.isNotBlank() && !isVerifyingKey,
-                                onClick = {
-                                    haptics.click()
-                                    isVerifyingKey = true
-                                    verifyStatusText = null
-                                    scope.launch {
-                                        val modelsRes = GroqAsrClient.fetchAvailableModels(groqKeyDraft)
-                                        isVerifyingKey = false
-                                        modelsRes.onSuccess { list ->
-                                            availableGroqModels = list
-                                            val resolved = list.firstOrNull { it.first == settings.groqModelId }?.first
-                                                ?: list.firstOrNull { it.first == GroqAsrClient.DEFAULT_MODEL_ID }?.first
-                                                ?: list.first().first
-                                            if (resolved != settings.groqModelId) {
-                                                onSelectGroqModel(resolved)
+                                        if (groqKeyDraft.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        groqKeyDraft = ""
+                                                        verifyStatusText = null
+                                                        verifyStatusOk = false
+                                                        onUpdateGroqApiKey("")
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Очистить",
+                                                    tint = colors.textMuted,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
                                             }
-                                            verifyStatusOk = true
-                                            verifyStatusText = "Ключ активен · модель: $resolved"
-                                        }.onFailure { err ->
-                                            verifyStatusOk = false
-                                            verifyStatusText = err.message ?: "Ошибка проверки ключа"
                                         }
                                     }
                                 },
-                                modifier = Modifier.weight(1f)
+                                shape = RoundedCornerShape(Radius.md),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = colors.surfaceRecessed,
+                                    unfocusedContainerColor = colors.surfaceRecessed,
+                                    focusedBorderColor = colors.accent,
+                                    unfocusedBorderColor = colors.borderStrong,
+                                    focusedTextColor = colors.textPrimary,
+                                    unfocusedTextColor = colors.textPrimary,
+                                    cursorColor = colors.accent
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            if (isVerifyingKey) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.accent
-                                )
-                            } else if (verifyStatusOk) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = colors.success,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
 
-                        if (!verifyStatusText.isNullOrBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(Radius.sm))
-                                    .background(if (verifyStatusOk) colors.successSoft else colors.destructiveSoft)
-                                    .padding(horizontal = Spacing.md, vertical = Spacing.sm)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = verifyStatusText!!,
-                                    color = if (verifyStatusOk) colors.success else colors.destructive,
-                                    style = VantaType.bodySmall
+                                VantaTonalButton(
+                                    label = if (isVerifyingKey) "Проверка ключа..." else "Проверить ключ и модели",
+                                    enabled = groqKeyDraft.isNotBlank() && !isVerifyingKey,
+                                    onClick = {
+                                        haptics.click()
+                                        isVerifyingKey = true
+                                        verifyStatusText = null
+                                        scope.launch {
+                                            val modelsRes = GroqAsrClient.fetchAvailableModels(groqKeyDraft)
+                                            isVerifyingKey = false
+                                            modelsRes.onSuccess { list ->
+                                                availableGroqModels = list
+                                                val resolved = list.firstOrNull { it.first == settings.groqModelId }?.first
+                                                    ?: list.firstOrNull { it.first == GroqAsrClient.DEFAULT_MODEL_ID }?.first
+                                                    ?: list.first().first
+                                                if (resolved != settings.groqModelId) {
+                                                    onSelectGroqModel(resolved)
+                                                }
+                                                verifyStatusOk = true
+                                                verifyStatusText = "Ключ активен · модель: $resolved"
+                                            }.onFailure { err ->
+                                                verifyStatusOk = false
+                                                verifyStatusText = err.message ?: "Ошибка проверки ключа"
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
                                 )
+                                if (isVerifyingKey) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.accent
+                                    )
+                                } else if (verifyStatusOk) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = colors.success,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+
+                            if (!verifyStatusText.isNullOrBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(Radius.sm))
+                                        .background(if (verifyStatusOk) colors.successSoft else colors.destructiveSoft)
+                                        .padding(horizontal = Spacing.md, vertical = Spacing.sm)
+                                ) {
+                                    Text(
+                                        text = verifyStatusText!!,
+                                        color = if (verifyStatusOk) colors.success else colors.destructive,
+                                        style = VantaType.bodySmall
+                                    )
+                                }
                             }
                         }
+                        SettingsDivider()
+                        SettingValueRow(
+                            title = if (isRu) "Модель Groq" else "Groq model",
+                            icon = Icons.Outlined.Layers,
+                            value = availableGroqModels.firstOrNull { it.first == settings.groqModelId }?.second
+                                ?: settings.groqModelId,
+                            onClick = {
+                                haptics.tick()
+                                activeModal = SettingsModal.GROQ_MODEL
+                            }
+                        )
+                        SettingsDivider()
+                        SettingValueRow(
+                            title = if (isRu) "Язык распознавания" else "Language",
+                            icon = Icons.Outlined.Translate,
+                            value = GroqAsrClient.languageLabel(settings.groqLanguageMode),
+                            onClick = {
+                                haptics.tick()
+                                activeModal = SettingsModal.GROQ_LANG
+                            }
+                        )
                     }
-                    SettingsDivider()
-                    SettingValueRow(
-                        title = "Модель Groq",
-                        icon = Icons.Rounded.Layers,
-                        iconBg = Color(0xFF8B5CF6),
-                        value = availableGroqModels.firstOrNull { it.first == settings.groqModelId }?.second
-                            ?: settings.groqModelId,
-                        onClick = {
-                            haptics.tick()
-                            activeModal = SettingsModal.GROQ_MODEL
-                        }
-                    )
-                    SettingsDivider()
-                    SettingValueRow(
-                        title = "Язык распознавания (Groq)",
-                        icon = Icons.Rounded.Translate,
-                        iconBg = Color(0xFF0EA5E9),
-                        value = GroqAsrClient.languageLabel(settings.groqLanguageMode),
-                        onClick = {
-                            haptics.tick()
-                            activeModal = SettingsModal.GROQ_LANG
-                        }
-                    )
 
                 }
             }
@@ -536,8 +553,7 @@ fun SettingsScreen(
                         SettingSwitchRow(
                             title = s.speakerDiarizationTitle,
                             subtitle = s.speakerDiarizationSubtitle,
-                            icon = Icons.Rounded.RecordVoiceOver,
-                            iconBg = Color(0xFF10B981),
+                            icon = Icons.Outlined.RecordVoiceOver,
                             checked = settings.speakerDiarization,
                             onCheckedChange = {
                                 haptics.tick()
@@ -548,8 +564,7 @@ fun SettingsScreen(
                         SettingSwitchRow(
                             title = extra.autoLearnSpeakersTitle,
                             subtitle = extra.autoLearnSpeakersSubtitle,
-                            icon = Icons.Rounded.AutoAwesome,
-                            iconBg = Color(0xFF14B8A6),
+                            icon = Icons.Outlined.Face,
                             checked = settings.autoLearnSpeakers,
                             onCheckedChange = {
                                 haptics.tick()
@@ -560,8 +575,7 @@ fun SettingsScreen(
                         SettingValueRow(
                             title = extra.speakerProfilesTitle,
                             subtitle = extra.speakerProfilesSubtitle,
-                            icon = Icons.Rounded.RecordVoiceOver,
-                            iconBg = Color(0xFF059669),
+                            icon = Icons.Outlined.RecordVoiceOver,
                             value = speakerProfiles.size.toString(),
                             onClick = {
                                 haptics.tick()
@@ -573,8 +587,7 @@ fun SettingsScreen(
                         SettingValueRow(
                             title = if (russianVocab) "Словарь терминов и автозамен" else "Custom Vocabulary",
                             subtitle = if (russianVocab) "Фамилии, термины и автозамены для текста и Groq Whisper" else "Names, terms & auto-replacements for transcripts and Groq",
-                            icon = Icons.Rounded.MenuBook,
-                            iconBg = Color(0xFF3B82F6),
+                            icon = Icons.AutoMirrored.Outlined.MenuBook,
                             value = if (settings.customVocabulary.isEmpty()) {
                                 if (russianVocab) "Пусто" else "Empty"
                             } else {
@@ -588,8 +601,7 @@ fun SettingsScreen(
                         SettingsDivider()
                         SettingValueRow(
                             title = s.defaultAsrPresetTitle,
-                            icon = Icons.Rounded.Language,
-                            iconBg = Color(0xFF0097A7),
+                            icon = Icons.Outlined.Language,
                             value = currentPreset.label(s),
                             onClick = {
                                 haptics.tick()
@@ -599,8 +611,7 @@ fun SettingsScreen(
                         SettingsDivider()
                         SettingValueRow(
                             title = s.decodingAccuracyTitle,
-                            icon = Icons.Rounded.Tune,
-                            iconBg = Color(0xFF26A69A),
+                            icon = Icons.Outlined.Tune,
                             value = if (settings.asrBeam == 1) s.fastGreedy1 else s.accuracyBeam4,
                             onClick = {
                                 haptics.tick()
@@ -610,8 +621,7 @@ fun SettingsScreen(
                         SettingsDivider()
                         SettingValueRow(
                             title = s.asrThreadsTitle,
-                            icon = Icons.Rounded.Memory,
-                            iconBg = Color(0xFF42A5F5),
+                            icon = Icons.Outlined.Memory,
                             value = if (settings.asrThreads == 0) s.threadsAuto else "${settings.asrThreads} ${s.threadsCount}",
                             onClick = {
                                 haptics.tick()
@@ -623,7 +633,6 @@ fun SettingsScreen(
                             title = s.autoParagraphTitle,
                             subtitle = s.autoParagraphSubtitle,
                             icon = Icons.AutoMirrored.Rounded.Notes,
-                            iconBg = Color(0xFF66BB6A),
                             checked = settings.autoParagraph,
                             onCheckedChange = {
                                 haptics.tick()
@@ -634,8 +643,7 @@ fun SettingsScreen(
                         SettingSwitchRow(
                             title = s.showTimestampsTitle,
                             subtitle = s.showTimestampsSubtitle,
-                            icon = Icons.Rounded.Schedule,
-                            iconBg = Color(0xFF7E57C2),
+                            icon = Icons.Outlined.Schedule,
                             checked = settings.showTimestamps,
                             onCheckedChange = {
                                 haptics.tick()
@@ -652,8 +660,7 @@ fun SettingsScreen(
                 SettingsCard {
                     SettingValueRow(
                         title = s.audioQualityTitle,
-                        icon = Icons.Rounded.GraphicEq,
-                        iconBg = Color(0xFFEF6C00),
+                        icon = Icons.Outlined.GraphicEq,
                         value = settings.audioFormat.label(s),
                         onClick = {
                             haptics.tick()
@@ -664,8 +671,7 @@ fun SettingsScreen(
                     SettingSwitchRow(
                         title = s.rawMicTitle,
                         subtitle = s.rawMicSubtitle,
-                        icon = Icons.Rounded.MicNone,
-                        iconBg = Color(0xFFE53935),
+                        icon = Icons.Outlined.MicNone,
                         checked = settings.useRawMicrophone,
                         onCheckedChange = {
                             haptics.tick()
@@ -678,16 +684,14 @@ fun SettingsScreen(
                         title = if (russian) "Шумоподавление для текста" else "Noise filter for transcription",
                         value = settings.recognitionAudioFilter.title(russian),
                         subtitle = if (russian) "Встроено · для новой записи и распознавания исходного аудио." else "Built in · for new recordings and transcription from original audio.",
-                        icon = Icons.Rounded.AutoAwesome,
-                        iconBg = Color(0xFF0EA5E9),
+                        icon = Icons.Outlined.Hearing,
                         onClick = { showAudioFilter = true }
                     )
                     SettingsDivider()
                     SettingSwitchRow(
                         title = if (russian) "Усилить тихий голос для текста" else extra.distantSpeechBoostTitle,
                         subtitle = if (russian) "Оставьте включённым для лекций, если преподаватель далеко." else extra.distantSpeechBoostSubtitle,
-                        icon = Icons.Rounded.Tune,
-                        iconBg = Color(0xFFFB8C00),
+                        icon = Icons.Outlined.Tune,
                         checked = settings.distantSpeechBoost,
                         onCheckedChange = {
                             haptics.tick()
@@ -699,7 +703,6 @@ fun SettingsScreen(
                         title = s.keepScreenOnTitle,
                         subtitle = s.keepScreenOnSubtitle,
                         icon = Icons.Rounded.Visibility,
-                        iconBg = Color(0xFF3949AB),
                         checked = settings.keepScreenOnRecording,
                         onCheckedChange = {
                             haptics.tick()
@@ -725,7 +728,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Rounded.Storage, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Storage, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(Spacing.sm))
                                 Text(
                                     text = s.manageStorageTitle,

@@ -8,8 +8,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,9 +25,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkAdd
@@ -48,14 +47,15 @@ import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,13 +70,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.stenograf.app.asr.GroqAsrClient
-import com.stenograf.app.asr.TranscriptWord
-import com.stenograf.app.asr.SpeechGap
-import com.stenograf.app.service.continuesSpeechParagraph
 import com.stenograf.app.asr.AsrTextFormatter
+import com.stenograf.app.asr.GroqAsrClient
 import com.stenograf.app.asr.ModelManager
+import com.stenograf.app.asr.SpeechGap
 import com.stenograf.app.asr.TranscriptReviewModel
+import com.stenograf.app.asr.TranscriptWord
 import com.stenograf.app.audio.PlayerState
 import com.stenograf.app.audio.WaveformPeakExtractor
 import com.stenograf.app.data.model.ParagraphEntity
@@ -90,8 +89,7 @@ import com.stenograf.app.i18n.LocalExtraStrings
 import com.stenograf.app.i18n.LocalStrings
 import com.stenograf.app.service.ProcessingStatus
 import com.stenograf.app.service.ReTranscribeWorker.AudioReview
-import com.stenograf.app.ui.components.GlassScaffold
-import com.stenograf.app.ui.components.vantaGlass
+import com.stenograf.app.service.continuesSpeechParagraph
 import com.stenograf.app.ui.components.BookmarkMarker
 import com.stenograf.app.ui.components.EmptyStateView
 import com.stenograf.app.ui.components.SheetOptionRow
@@ -102,10 +100,12 @@ import com.stenograf.app.ui.components.VantaExportSheet
 import com.stenograf.app.ui.components.VantaIconButton
 import com.stenograf.app.ui.components.VantaParagraphEditorSheet
 import com.stenograf.app.ui.components.VantaProgressBanner
+import com.stenograf.app.ui.components.VantaScaffold
 import com.stenograf.app.ui.components.VantaSearchField
 import com.stenograf.app.ui.components.VantaSheetActionRow
 import com.stenograf.app.ui.components.VantaTextField
 import com.stenograf.app.ui.components.VantaTopBar
+import com.stenograf.app.ui.components.vantaPanel
 import com.stenograf.app.ui.theme.LocalStenografColors
 import com.stenograf.app.ui.theme.Motion
 import com.stenograf.app.ui.theme.Radius
@@ -350,7 +350,7 @@ internal fun DetailScreen(
         VantaType.transcriptStyle(serif = readerSerif, sizeTier = readerFontSizeTier)
     }
 
-    GlassScaffold(
+    VantaScaffold(
         topBar = {
             Column(Modifier.fillMaxWidth()) {
                 VantaTopBar(
@@ -528,7 +528,7 @@ internal fun DetailScreen(
                     Row(
                         modifier = Modifier
                             .pressScale(pressedScale = 0.95f)
-                            .vantaGlass()
+                            .vantaPanel()
                             .clickable {
                                 haptics.tick()
                                 userScrolledAway = false

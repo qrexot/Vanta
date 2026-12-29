@@ -13,9 +13,9 @@ import android.os.Bundle
 import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -29,19 +29,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,17 +56,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,8 +73,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
@@ -91,14 +85,14 @@ import com.stenograf.app.asr.GroqAsrClient
 import com.stenograf.app.asr.ModelInstallStatus
 import com.stenograf.app.asr.TinyAsrCatalog
 import com.stenograf.app.asr.TranscriptReviewModel
-import com.stenograf.app.data.model.ParagraphEntity
-import com.stenograf.app.service.ReTranscribeWorker.AudioReview
 import com.stenograf.app.audio.AudioClipExporter
 import com.stenograf.app.audio.AudioPlayerController
+import com.stenograf.app.data.model.ParagraphEntity
 import com.stenograf.app.data.model.RecordingEntity
 import com.stenograf.app.data.model.RecordingSort
 import com.stenograf.app.data.prefs.AppSettings
 import com.stenograf.app.data.prefs.ThemeMode
+import com.stenograf.app.data.repo.TranscriptSearchHit
 import com.stenograf.app.export.ExportFormat
 import com.stenograf.app.export.TranscriptExporter
 import com.stenograf.app.i18n.AppLocaleManager
@@ -106,10 +100,11 @@ import com.stenograf.app.i18n.LocalExtraStrings
 import com.stenograf.app.i18n.LocalStrings
 import com.stenograf.app.service.LiveRecordingUiState
 import com.stenograf.app.service.ProcessingStatus
+import com.stenograf.app.service.ReTranscribeWorker.AudioReview
 import com.stenograf.app.service.RecordingForegroundService
 import com.stenograf.app.ui.components.ImportAudioSheet
-import com.stenograf.app.ui.components.LiquidGlassTab
-import com.stenograf.app.ui.components.VantaLiquidGlassDock
+import com.stenograf.app.ui.components.VantaNavigationBar
+import com.stenograf.app.ui.components.VantaTab
 import com.stenograf.app.ui.screens.DetailScreen
 import com.stenograf.app.ui.screens.LibraryScreen
 import com.stenograf.app.ui.screens.ModelManagerScreen
@@ -121,21 +116,20 @@ import com.stenograf.app.ui.theme.Radius
 import com.stenograf.app.ui.theme.Spacing
 import com.stenograf.app.ui.theme.StenografTheme
 import com.stenograf.app.ui.theme.VantaType
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.stenograf.app.data.repo.TranscriptSearchHit
-import java.io.File
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 private data class PendingSafSave(
     val recordingId: Long,
@@ -1075,14 +1069,12 @@ private fun StenografRoot(
                     var scrollToTopRequest by remember { mutableIntStateOf(0) }
                     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                     val dockVisible = !(pager.currentPage == 0 && librarySelectionMode) && !imeVisible
-                    val dockClearance = 78.dp
-                    val backdropLayer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
-                    var backdropOrigin by remember { mutableStateOf(Offset.Zero) }
+                    val dockClearance = 68.dp
                     val dockTabs = remember(s.recordingsTitle, extraStrings.modelsShort, s.settings) {
                         listOf(
-                            LiquidGlassTab(s.recordingsTitle, Icons.Rounded.FolderOpen),
-                            LiquidGlassTab(extraStrings.modelsShort, Icons.Rounded.Layers),
-                            LiquidGlassTab(s.settings, Icons.Rounded.Settings)
+                            VantaTab(s.recordingsTitle, Icons.Outlined.GraphicEq),
+                            VantaTab(extraStrings.modelsShort, Icons.Outlined.Layers),
+                            VantaTab(s.settings, Icons.Outlined.Settings)
                         )
                     }
                     val goToTab: (Int) -> Unit = { tab ->
@@ -1095,19 +1087,7 @@ private fun StenografRoot(
                         HorizontalPager(
                             state = pager,
                             beyondViewportPageCount = 1,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .onGloballyPositioned { backdropOrigin = it.positionInRoot() }
-                                .then(
-                                    if (backdropLayer != null) {
-                                        Modifier.drawWithContent {
-                                            backdropLayer.record {
-                                                this@drawWithContent.drawContent()
-                                            }
-                                            drawLayer(backdropLayer)
-                                        }
-                                    } else Modifier
-                                ),
+                            modifier = Modifier.fillMaxSize(),
                             key = { it }
                         ) { page ->
                             when (page) {
@@ -1122,16 +1102,14 @@ private fun StenografRoot(
                             exit = slideOutVertically(Motion.fastTween()) { it } + fadeOut(Motion.fastTween()),
                             modifier = Modifier.align(Alignment.BottomCenter)
                         ) {
-                            VantaLiquidGlassDock(
+                            VantaNavigationBar(
                                 tabs = dockTabs,
                                 pagePositionProvider = { pager.currentPage + pager.currentPageOffsetFraction },
                                 settledIndex = pager.settledPage,
                                 onSelect = { tab ->
                                     if (tab == 0 && pager.settledPage == 0) scrollToTopRequest++
                                     else goToTab(tab)
-                                },
-                                backdropLayer = backdropLayer,
-                                backdropOriginProvider = { backdropOrigin }
+                                }
                             )
                         }
                     }

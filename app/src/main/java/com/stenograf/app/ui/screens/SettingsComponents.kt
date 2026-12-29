@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -57,8 +56,8 @@ import com.stenograf.app.data.prefs.AsrEngineMode
 import com.stenograf.app.data.prefs.ThemeMode
 import com.stenograf.app.i18n.AppLanguage
 import com.stenograf.app.i18n.LocalStrings
-import com.stenograf.app.ui.components.SheetOptionRow
 import com.stenograf.app.ui.components.CustomVocabularySheet
+import com.stenograf.app.ui.components.SheetOptionRow
 import com.stenograf.app.ui.components.SpeakerProfilesSheet
 import com.stenograf.app.ui.components.VantaBottomSheet
 import com.stenograf.app.ui.components.VantaDialog
@@ -482,7 +481,7 @@ internal fun SettingsDivider() {
     HorizontalDivider(
         color = colors.border,
         thickness = 0.5.dp,
-        modifier = Modifier.padding(start = 66.dp)
+        modifier = Modifier.padding(start = 52.dp, end = Spacing.lg)
     )
 }
 
@@ -498,27 +497,13 @@ internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun SettingLeadingIcon(
-    icon: ImageVector,
-    badgeColor: Color = LocalStenografColors.current.accent
-) {
-    val colors = LocalStenografColors.current
-    val shape = remember { RoundedCornerShape(10.dp) }
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(shape)
-            .background(badgeColor.copy(alpha = if (colors.isDark) 0.16f else 0.12f))
-            .border(0.75.dp, badgeColor.copy(alpha = if (colors.isDark) 0.28f else 0.22f), shape),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = badgeColor,
-            modifier = Modifier.size(18.dp)
-        )
-    }
+internal fun SettingLeadingIcon(icon: ImageVector) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = LocalStenografColors.current.textSecondary,
+        modifier = Modifier.size(24.dp).padding(1.dp)
+    )
 }
 
 @Composable
@@ -526,7 +511,6 @@ internal fun SettingValueRow(
     title: String,
     value: String,
     icon: ImageVector,
-    iconBg: Color = LocalStenografColors.current.accent,
     subtitle: String? = null,
     onClick: () -> Unit
 ) {
@@ -535,11 +519,11 @@ internal fun SettingValueRow(
         modifier = Modifier
             .fillMaxWidth()
             .pressScale(pressedScale = 0.992f)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = Spacing.lg, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SettingLeadingIcon(icon = icon, badgeColor = iconBg)
+        SettingLeadingIcon(icon)
         Spacer(Modifier.width(Spacing.md))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -562,7 +546,7 @@ internal fun SettingValueRow(
             Spacer(Modifier.height(3.dp))
             Text(
                 text = value,
-                color = colors.accent,
+                color = if (subtitle == null) colors.textSecondary else colors.accent,
                 style = VantaType.bodySmall.copy(fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -578,7 +562,6 @@ internal fun SettingSwitchRow(
     title: String,
     subtitle: String,
     icon: ImageVector,
-    iconBg: Color = LocalStenografColors.current.accent,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -591,7 +574,7 @@ internal fun SettingSwitchRow(
             .padding(horizontal = Spacing.lg, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SettingLeadingIcon(icon = icon, badgeColor = iconBg)
+        SettingLeadingIcon(icon)
         Spacer(Modifier.width(Spacing.md))
         Column(
             modifier = Modifier

@@ -15,11 +15,11 @@ android {
         // Use -PvantaParallel=true to install beside builds with a different signing key.
         val parallel = providers.gradleProperty("vantaParallel").orNull == "true"
         applicationId = if (parallel) "com.stenograf.app.parallel" else "com.stenograf.app"
-        manifestPlaceholders["launcherName"] = if (parallel) "Vanta 1.3.12" else "@string/app_name"
+        manifestPlaceholders["launcherName"] = if (parallel) "Vanta 1.3.13" else "@string/app_name"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.3.12"
+        versionCode = 18
+        versionName = "1.3.13"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

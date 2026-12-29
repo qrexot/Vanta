@@ -1,10 +1,8 @@
 package com.stenograf.app.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
@@ -31,20 +29,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
@@ -53,29 +55,30 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import com.stenograf.app.data.repo.TranscriptSearchHit
-import com.stenograf.app.i18n.AppLocaleManager
-import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -84,24 +87,15 @@ import com.stenograf.app.asr.AsrTextFormatter
 import com.stenograf.app.data.model.FolderEntity
 import com.stenograf.app.data.model.RecordingEntity
 import com.stenograf.app.data.model.RecordingSort
+import com.stenograf.app.data.repo.TranscriptSearchHit
 import com.stenograf.app.export.ExportFormat
+import com.stenograf.app.i18n.AppLocaleManager
 import com.stenograf.app.i18n.LocalExtraStrings
 import com.stenograf.app.i18n.LocalStrings
 import com.stenograf.app.service.LiveRecordingUiState
 import com.stenograf.app.service.ProcessingStatus
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.semantics.selected
 import com.stenograf.app.ui.components.AnimatedRecordingDot
 import com.stenograf.app.ui.components.EmptyStateView
-import com.stenograf.app.ui.components.recordingRemoval
-import com.stenograf.app.ui.components.recordingRemovalHeader
-import com.stenograf.app.ui.components.GlassScaffold
-import com.stenograf.app.ui.components.VantaLinearProgressTrack
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import com.stenograf.app.ui.components.SheetOptionRow
 import com.stenograf.app.ui.components.VantaBottomSheet
 import com.stenograf.app.ui.components.VantaDangerButton
@@ -109,13 +103,17 @@ import com.stenograf.app.ui.components.VantaDialog
 import com.stenograf.app.ui.components.VantaExportSheet
 import com.stenograf.app.ui.components.VantaFolderEditorSheet
 import com.stenograf.app.ui.components.VantaIconButton
+import com.stenograf.app.ui.components.VantaLinearProgressTrack
 import com.stenograf.app.ui.components.VantaProgressBanner
+import com.stenograf.app.ui.components.VantaScaffold
 import com.stenograf.app.ui.components.VantaSearchField
 import com.stenograf.app.ui.components.VantaSheetActionRow
 import com.stenograf.app.ui.components.VantaTextField
 import com.stenograf.app.ui.components.VantaTonalButton
 import com.stenograf.app.ui.components.formatStorageSize
 import com.stenograf.app.ui.components.parseFolderColor
+import com.stenograf.app.ui.components.recordingRemoval
+import com.stenograf.app.ui.components.recordingRemovalHeader
 import com.stenograf.app.ui.theme.LocalStenografColors
 import com.stenograf.app.ui.theme.Motion
 import com.stenograf.app.ui.theme.Radius
@@ -123,6 +121,8 @@ import com.stenograf.app.ui.theme.Spacing
 import com.stenograf.app.ui.theme.VantaType
 import com.stenograf.app.ui.theme.pressScale
 import com.stenograf.app.ui.theme.rememberVantaHaptics
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 const val FOLDER_FILTER_UNCATEGORIZED = -1L
 
@@ -254,19 +254,19 @@ fun LibraryScreen(
         if (searchQuery.isNotEmpty()) onSearchChange("")
     }
 
-    GlassScaffold(
+    VantaScaffold(
         modifier = Modifier.imePadding(),
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surface)
+                    .background(colors.bg)
                     .statusBarsPadding()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
+                        .heightIn(min = 72.dp)
                         .padding(horizontal = Spacing.xs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -289,7 +289,7 @@ fun LibraryScreen(
                         )
                         if (!selectionMode && recordings.isNotEmpty()) {
                             Text(
-                                text = "${recordings.size} · ${AsrTextFormatter.formatDurationMs(totalDuration)}",
+                                text = AsrTextFormatter.formatDurationMs(totalDuration),
                                 color = colors.textSecondary,
                                 style = VantaType.monoMetric
                             )
@@ -315,7 +315,7 @@ fun LibraryScreen(
                             icon = Icons.Rounded.Search,
                             contentDescription = s.search,
                             active = searchExpanded || searchQuery.isNotEmpty(),
-                            size = 44.dp,
+                            size = 48.dp,
                             onClick = {
                                 haptics.tick()
                                 searchExpanded = !searchExpanded
@@ -328,16 +328,16 @@ fun LibraryScreen(
                             icon = Icons.AutoMirrored.Rounded.Sort,
                             contentDescription = s.sortTitle,
                             active = showSortSheet || sort != RecordingSort.DATE_DESC,
-                            size = 44.dp,
+                            size = 48.dp,
                             onClick = {
                                 haptics.tick()
                                 showSortSheet = true
                             }
                         )
                         VantaIconButton(
-                            icon = Icons.Rounded.AudioFile,
+                            icon = Icons.Outlined.FileUpload,
                             contentDescription = s.importAudio,
-                            size = 44.dp,
+                            size = 48.dp,
                             onClick = {
                                 haptics.click()
                                 onImportAudio()
@@ -365,8 +365,8 @@ fun LibraryScreen(
                     exit = shrinkVertically(Motion.mediumTween(), shrinkTowards = Alignment.Top) + fadeOut(Motion.fastTween())
                 ) {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.xs),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                        contentPadding = PaddingValues(horizontal = Spacing.xl),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -419,9 +419,9 @@ fun LibraryScreen(
                         item(key = "folder_new") {
                             Row(
                                 modifier = Modifier
-                                    .height(44.dp)
+                                    .height(48.dp)
                                     .pressScale()
-                                    .clip(RoundedCornerShape(Radius.pill))
+                                    .clip(RoundedCornerShape(Radius.sm))
                                     .clickable {
                                         haptics.tick()
                                         showCreateFolderSheet = true
@@ -605,7 +605,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(colors.bg)
-                                .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md, bottom = Spacing.xs),
+                                .padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.xl, bottom = Spacing.xxs),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -656,7 +656,7 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(colors.bg)
-                                    .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md, bottom = Spacing.xs)
+                                    .padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.xl, bottom = Spacing.xxs)
                             )
                         }
                     }
@@ -672,7 +672,7 @@ fun LibraryScreen(
                 } else if (sortedRecordings.isEmpty() && transcriptSearchHits.isEmpty() && !isSearchingTranscripts) {
                     item(key = "empty") {
                         EmptyStateView(
-                            icon = Icons.Rounded.Mic,
+                            icon = if (searchQuery.isBlank()) null else Icons.Rounded.Search,
                             title = if (searchQuery.isBlank()) s.emptyLibraryTitle else s.emptySearchTitle,
                             subtitle = if (searchQuery.isBlank()) s.emptyLibrarySubtitle else s.emptySearchSubtitle,
                             actionLabel = if (searchQuery.isNotBlank()) s.close else null,
@@ -706,7 +706,7 @@ fun LibraryScreen(
                                         .fillMaxWidth()
                                         .then(headerMotion)
                                         .background(colors.bg)
-                                        .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md, bottom = Spacing.xs)
+                                        .padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.xl, bottom = Spacing.xxs)
                                 )
                             }
                         }
@@ -764,10 +764,10 @@ fun LibraryScreen(
                 enter = scaleIn(Motion.mediumTween(), initialScale = 0.88f) + fadeIn(Motion.fastTween()),
                 exit = scaleOut(Motion.mediumTween(), targetScale = 0.88f) + fadeOut(Motion.fastTween()),
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(
-                        end = Spacing.lg,
+                        start = Spacing.lg, end = Spacing.lg,
                         bottom = overlayPadding.calculateBottomPadding() + bottomDockClearance + Spacing.md
                     )
             ) {
@@ -780,36 +780,33 @@ fun LibraryScreen(
                     animationSpec = Motion.mediumTween(),
                     label = "fab_color"
                 )
-                FloatingActionButton(
+                ExtendedFloatingActionButton(
                     onClick = {
                         haptics.confirm()
                         onStartRecording()
                     },
                     shape = CircleShape,
                     containerColor = fabColor,
-                    contentColor = colors.onAccent,
+                    contentColor = when {
+                        liveState.isPaused -> colors.onWarning
+                        liveState.isActive -> colors.onDestructive
+                        else -> colors.onAccent
+                    },
                     elevation = FloatingActionButtonDefaults.elevation(
-                        defaultElevation = 4.dp,
-                        pressedElevation = 2.dp
+                        defaultElevation = 2.dp, pressedElevation = 0.dp
                     ),
-                    modifier = Modifier
-                        .size(58.dp)
-                        .pressScale(pressedScale = 0.91f)
+                    modifier = Modifier.widthIn(max = 360.dp).pressScale(pressedScale = 0.97f)
                 ) {
-                    AnimatedContent(
-                        targetState = liveState.isActive,
-                        transitionSpec = {
-                            (fadeIn(Motion.fastTween()) + scaleIn(Motion.tactileSpring(), initialScale = 0.75f)) togetherWith
-                                (fadeOut(Motion.fastTween()) + scaleOut(Motion.fastTween(), targetScale = 0.75f))
-                        },
-                        label = "fab_icon"
-                    ) { active ->
-                        Icon(
-                            imageVector = if (active) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
-                            contentDescription = if (active) s.returnToRecording else s.newRecording,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = if (liveState.isActive) Icons.Rounded.GraphicEq else Icons.Outlined.Mic,
+                        contentDescription = null, modifier = Modifier.size(23.dp)
+                    )
+                    Spacer(Modifier.width(Spacing.sm))
+                    Text(
+                        text = if (liveState.isActive) s.returnToRecording else s.newRecording,
+                        style = VantaType.rowLabel.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

@@ -13,13 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,11 +36,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -75,15 +75,6 @@ fun VantaDialog(
 ) {
     val colors = LocalStenografColors.current
     val shape = remember { RoundedCornerShape(Radius.lg) }
-    val borderBrush = remember(colors.isDark, colors.borderStrong) {
-        if (colors.isDark) {
-            Brush.verticalGradient(
-                listOf(Color.White.copy(alpha = 0.14f), colors.borderStrong.copy(alpha = 0.4f))
-            )
-        } else {
-            Brush.verticalGradient(listOf(colors.borderStrong, colors.border))
-        }
-    }
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -94,16 +85,8 @@ fun VantaDialog(
                 .padding(horizontal = 24.dp)
                 .widthIn(max = 392.dp)
                 .fillMaxWidth()
-                .shadow(
-                    elevation = if (colors.isDark) 20.dp else 14.dp,
-                    shape = shape,
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = if (colors.isDark) 0.5f else 0.18f),
-                    spotColor = Color.Black.copy(alpha = if (colors.isDark) 0.55f else 0.22f)
-                )
                 .clip(shape)
                 .background(colors.surface)
-                .border(0.75.dp, borderBrush, shape)
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
@@ -125,8 +108,7 @@ fun VantaDialog(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(Radius.sm))
-                                .background(iconContainerColor)
-                                .border(0.6.dp, iconTint.copy(alpha = 0.22f), RoundedCornerShape(Radius.sm)),
+                                .background(iconContainerColor),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(19.dp))
@@ -198,18 +180,9 @@ fun VantaBottomSheet(
 ) {
     val colors = LocalStenografColors.current
     val shape = remember { RoundedCornerShape(topStart = Radius.xl, topEnd = Radius.xl) }
-    val sheetBorderBrush = remember(colors.isDark, colors.borderStrong) {
-        if (colors.isDark) {
-            Brush.verticalGradient(
-                listOf(Color.White.copy(alpha = 0.14f), Color.Transparent)
-            )
-        } else {
-            Brush.verticalGradient(listOf(colors.border, Color.Transparent))
-        }
-    }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        containerColor = colors.surfaceElevated,
+        containerColor = colors.surface,
         contentColor = colors.textPrimary,
         shape = shape,
         tonalElevation = 0.dp,
@@ -222,7 +195,6 @@ fun VantaBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(0.75.dp, sheetBorderBrush, shape)
                 .windowInsetsPadding(BottomSheetDefaults.windowInsets)
                 .imePadding()
                 .padding(horizontal = Spacing.lg)
@@ -248,21 +220,8 @@ fun VantaBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (headerIcon != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(colors.accentSoft)
-                            .border(0.6.dp, colors.accent.copy(alpha = 0.25f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = headerIcon,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
+                    Icon(headerIcon, contentDescription = null, tint = colors.accent,
+                        modifier = Modifier.size(24.dp))
                     Spacer(Modifier.width(Spacing.md))
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -315,13 +274,13 @@ fun VantaSheetActionRow(
     icon: ImageVector,
     label: String,
     tint: Color = LocalStenografColors.current.textPrimary,
-    iconBg: Color = LocalStenografColors.current.surfaceRecessed,
+    iconBg: Color = Color.Transparent,
     isDestructive: Boolean = false,
     onClick: () -> Unit
 ) {
     val colors = LocalStenografColors.current
     val resolvedTint = if (isDestructive) colors.destructive else tint
-    val resolvedIconBg = if (isDestructive) colors.destructiveSoft else iconBg
+    val resolvedIconBg = if (isDestructive) Color.Transparent else iconBg
 
     Row(
         modifier = Modifier
@@ -336,15 +295,14 @@ fun VantaSheetActionRow(
             modifier = Modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(Radius.sm))
-                .background(resolvedIconBg)
-                .border(0.5.dp, resolvedTint.copy(alpha = 0.14f), RoundedCornerShape(Radius.sm)),
+                .background(resolvedIconBg),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = resolvedTint,
-                modifier = Modifier.size(18.dp)
+                tint = if (resolvedTint == colors.textPrimary) colors.textSecondary else resolvedTint,
+                modifier = Modifier.size(21.dp)
             )
         }
         Spacer(Modifier.width(14.dp))
@@ -372,11 +330,6 @@ fun SheetOptionRow(
         animationSpec = Motion.fastTween(),
         label = "opt_bg"
     )
-    val border by animateColorAsState(
-        targetValue = if (selected) colors.accent.copy(alpha = 0.40f) else Color.Transparent,
-        animationSpec = Motion.fastTween(),
-        label = "opt_border"
-    )
     val shape = remember { RoundedCornerShape(Radius.md) }
     Row(
         modifier = Modifier
@@ -385,8 +338,8 @@ fun SheetOptionRow(
             .pressScale(pressedScale = 0.985f)
             .clip(shape)
             .background(bg)
-            .border(width = 0.75.dp, color = border, shape = shape)
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 52.dp)
             .padding(horizontal = Spacing.md, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

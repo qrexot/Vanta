@@ -5,7 +5,6 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,7 +14,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -82,13 +80,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -97,6 +96,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -107,20 +107,20 @@ import com.stenograf.app.asr.TranscriptReviewModel
 import com.stenograf.app.asr.TranscriptWord
 import com.stenograf.app.data.model.ParagraphEntity
 import com.stenograf.app.i18n.AppLocaleManager
-import com.stenograf.app.service.ReTranscribeWorker.AudioReview
 import com.stenograf.app.i18n.LocalExtraStrings
 import com.stenograf.app.i18n.LocalStrings
 import com.stenograf.app.service.LiveRecordingUiState
-import com.stenograf.app.ui.components.GlassScaffold
-import com.stenograf.app.ui.components.vantaGlass
+import com.stenograf.app.service.ReTranscribeWorker.AudioReview
 import com.stenograf.app.ui.components.AnimatedRecordingDot
-import com.stenograf.app.ui.components.rememberLiveTextReveal
 import com.stenograf.app.ui.components.LiveWaveformView
 import com.stenograf.app.ui.components.SpeakerPill
 import com.stenograf.app.ui.components.StatusPill
 import com.stenograf.app.ui.components.VantaIconButton
 import com.stenograf.app.ui.components.VantaLinearProgressTrack
+import com.stenograf.app.ui.components.VantaScaffold
 import com.stenograf.app.ui.components.VantaTonalButton
+import com.stenograf.app.ui.components.rememberLiveTextReveal
+import com.stenograf.app.ui.components.vantaPanel
 import com.stenograf.app.ui.theme.LocalStenografColors
 import com.stenograf.app.ui.theme.Motion
 import com.stenograf.app.ui.theme.Radius
@@ -259,14 +259,10 @@ internal fun RecordingScreen(
     val bookmarkCount = remember(state.committedParagraphs) {
         state.committedParagraphs.count { it.isBookmark }
     }
-    val pauseBtnBorder by animateColorAsState(
-        targetValue = if (state.isPaused) colors.accent.copy(alpha = 0.6f) else colors.borderStrong,
-        animationSpec = Motion.mediumTween(),
-        label = "pause_border"
-    )
     val compactHeight = LocalConfiguration.current.screenHeightDp < 520
+    val narrow = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 360
 
-    GlassScaffold(
+    VantaScaffold(
         bottomBar = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 // Floating scroll-to-live pill
@@ -279,7 +275,7 @@ internal fun RecordingScreen(
                     Row(
                         modifier = Modifier
                             .pressScale(pressedScale = 0.95f)
-                            .vantaGlass()
+                            .vantaPanel()
                             .clickable {
                                 haptics.tick()
                                 autoFollow = true
@@ -314,7 +310,7 @@ internal fun RecordingScreen(
                                 .padding(horizontal = Spacing.lg, vertical = Spacing.md),
                             verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                         ) {
-                        // Top accessory rail: Language Switcher Pill + One-Tap Instant Bookmark Pill
+                        // Secondary controls stay separate from the transport buttons.
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -323,15 +319,10 @@ internal fun RecordingScreen(
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 42.dp)
+                                        .heightIn(min = 46.dp)
                                         .pressScale(pressedScale = 0.97f)
-                                        .clip(RoundedCornerShape(Radius.pill))
-                                        .background(if (state.isGroqEngine) colors.accentSoft else colors.surfaceElevated)
-                                        .border(
-                                            0.75.dp,
-                                            if (state.isGroqEngine) colors.accent.copy(alpha = 0.35f) else colors.border,
-                                            RoundedCornerShape(Radius.pill)
-                                        )
+                                        .clip(RoundedCornerShape(Radius.md))
+                                        .background(colors.surfaceHighlight.copy(alpha = 0.55f))
                                         .clickable(enabled = !state.isGroqEngine && !state.isFinishing) {
                                             haptics.tick()
                                             showLangSheet = true
@@ -343,7 +334,7 @@ internal fun RecordingScreen(
                                         imageVector = Icons.Rounded.Translate,
                                         contentDescription = null,
                                         tint = colors.accent,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(Spacing.xs))
                                     Text(
@@ -352,7 +343,7 @@ internal fun RecordingScreen(
                                             state.modelId == TinyAsrCatalog.GIGAAM_V4 -> "GigaAM v4 · ${state.activeLanguage.uppercase()}"
                                             else -> "TinyASR · ${state.activeLanguage.uppercase()}"
                                         },
-                                        color = if (state.isGroqEngine) colors.accent else colors.textPrimary,
+                                        color = colors.textPrimary,
                                         style = VantaType.bodySmall.copy(fontWeight = FontWeight.Medium),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -372,10 +363,9 @@ internal fun RecordingScreen(
                             // Split Bookmark control: 1-tap instant bookmark + quick edit note icon
                             Row(
                                 modifier = Modifier
-                                    .heightIn(min = 42.dp)
-                                    .clip(RoundedCornerShape(Radius.pill))
-                                    .background(colors.warningSoft)
-                                    .border(0.75.dp, colors.warning.copy(alpha = 0.35f), RoundedCornerShape(Radius.pill)),
+                                    .heightIn(min = 46.dp)
+                                    .clip(RoundedCornerShape(Radius.md))
+                                    .background(colors.surfaceHighlight.copy(alpha = 0.55f)),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
@@ -392,28 +382,31 @@ internal fun RecordingScreen(
                                                 showBookmarkDialog = true
                                             }
                                         )
-                                        .padding(start = Spacing.md, end = Spacing.sm, top = 8.dp, bottom = 8.dp),
+                                        .heightIn(min = 46.dp)
+                                        .padding(horizontal = Spacing.md),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.BookmarkAdd,
-                                        contentDescription = s.bookmarkButton,
-                                        tint = colors.warning,
-                                        modifier = Modifier.size(16.dp)
+                                        contentDescription = if (narrow) s.bookmarkButton else null,
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(19.dp)
                                     )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = s.bookmarkButton,
-                                        color = colors.warning,
-                                        style = VantaType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                        maxLines = 1
-                                    )
+                                    if (!narrow) {
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = s.bookmarkButton,
+                                            color = colors.textPrimary,
+                                            style = VantaType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                                 Box(
                                     modifier = Modifier
                                         .width(0.75.dp)
                                         .height(18.dp)
-                                        .background(colors.warning.copy(alpha = 0.3f))
+                                        .background(colors.borderStrong)
                                 )
                                 Box(
                                     modifier = Modifier
@@ -423,14 +416,14 @@ internal fun RecordingScreen(
                                             bookmarkNote = ""
                                             showBookmarkDialog = true
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        .size(46.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
                                         contentDescription = extra.editNoteAction,
-                                        tint = colors.warning,
-                                        modifier = Modifier.size(14.dp)
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -450,16 +443,15 @@ internal fun RecordingScreen(
                                 enabled = !state.isFinishing,
                                 shape = RoundedCornerShape(Radius.md),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (state.isPaused) colors.accentSoft else colors.surfaceElevated,
-                                    contentColor = if (state.isPaused) colors.accent else colors.textPrimary,
+                                    containerColor = if (state.isPaused) colors.accent else colors.surfaceHighlight,
+                                    contentColor = if (state.isPaused) colors.onAccent else colors.textPrimary,
                                     disabledContainerColor = colors.surfaceRecessed,
                                     disabledContentColor = colors.textMuted
                                 ),
-                                border = BorderStroke(1.dp, pauseBtnBorder),
-                                contentPadding = PaddingValues(horizontal = Spacing.md, vertical = 0.dp),
+                                contentPadding = PaddingValues(horizontal = Spacing.xs, vertical = Spacing.sm),
                                 modifier = Modifier
-                                    .weight(1.25f)
-                                    .heightIn(min = 50.dp)
+                                    .weight(1.05f)
+                                    .heightIn(min = 54.dp)
                                     .pressScale(enabled = !state.isFinishing, pressedScale = 0.97f)
                             ) {
                                 AnimatedContent(
@@ -482,7 +474,7 @@ internal fun RecordingScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = if (paused) s.resumeButton else s.pauseButton,
-                                            style = VantaType.rowLabel.copy(fontWeight = FontWeight.SemiBold),
+                                            style = (if (narrow) VantaType.bodySmall else VantaType.rowLabel).copy(fontWeight = FontWeight.SemiBold),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -499,14 +491,14 @@ internal fun RecordingScreen(
                                 shape = RoundedCornerShape(Radius.md),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = colors.liveRed,
-                                    contentColor = Color.White,
+                                    contentColor = colors.onDestructive,
                                     disabledContainerColor = colors.surfaceHighlight,
                                     disabledContentColor = colors.textMuted
                                 ),
-                                contentPadding = PaddingValues(horizontal = Spacing.md, vertical = 0.dp),
+                                contentPadding = PaddingValues(horizontal = Spacing.xs, vertical = Spacing.sm),
                                 modifier = Modifier
-                                    .weight(0.95f)
-                                    .heightIn(min = 50.dp)
+                                    .weight(1f)
+                                    .heightIn(min = 54.dp)
                                     .pressScale(enabled = !state.isFinishing, pressedScale = 0.97f)
                             ) {
                                 Icon(
@@ -517,7 +509,7 @@ internal fun RecordingScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = s.stopButton,
-                                    style = VantaType.rowLabel.copy(fontWeight = FontWeight.SemiBold),
+                                    style = (if (narrow) VantaType.bodySmall else VantaType.rowLabel).copy(fontWeight = FontWeight.SemiBold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -537,7 +529,7 @@ internal fun RecordingScreen(
                     ) {
                         Row(
                             modifier = Modifier
-                                .vantaGlass()
+                                .vantaPanel()
                                 .padding(horizontal = Spacing.sm, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
@@ -648,7 +640,7 @@ internal fun RecordingScreen(
                             .padding(top = Spacing.xs),
                         verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                     ) {
-                        // Tier 1: Back + Live Engine Status Pill + Bookmark Count + Fullscreen
+                        // Capture session and full-screen controls
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -691,10 +683,9 @@ internal fun RecordingScreen(
                                         when {
                                             state.isFinishing -> colors.accentSoft
                                             queueWarning -> colors.warningSoft
-                                            else -> colors.surface
+                                            else -> Color.Transparent
                                         }
                                     )
-                                    .border(0.75.dp, colors.border, RoundedCornerShape(Radius.pill))
                                     .clickable(enabled = !state.isGroqEngine && !state.isFinishing) {
                                         haptics.tick()
                                         showLangSheet = true
@@ -711,7 +702,7 @@ internal fun RecordingScreen(
                                             queueWarning -> colors.warning
                                             else -> colors.textSecondary
                                         },
-                                        style = VantaType.monoBadge,
+                                        style = VantaType.monoMetric,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -752,61 +743,52 @@ internal fun RecordingScreen(
                             )
                         }
 
-                        // Tier 2: Studio Acoustic Monitor Band with subtle live state border
-                        val monitorBorder by animateColorAsState(
-                            targetValue = when {
-                                state.isPaused -> colors.warning.copy(alpha = 0.36f)
-                                state.isActive && !state.isFinishing -> colors.liveRed.copy(alpha = 0.32f)
-                                else -> colors.borderStrong.copy(alpha = 0.45f)
-                            },
-                            animationSpec = Motion.mediumTween(),
-                            label = "monitor_border"
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
+                        val clock = AsrTextFormatter.formatDurationMs(state.durationMs)
+                        val statusColor = when {
+                            state.isFinishing -> colors.textSecondary
+                            state.isPaused -> colors.warning
+                            else -> colors.liveRed
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(Radius.lg))
                                 .background(colors.surface)
-                                .border(0.85.dp, monitorBorder, RoundedCornerShape(Radius.lg))
-                                .padding(horizontal = Spacing.md, vertical = if (compactHeight) 9.dp else 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.md)
+                                .padding(horizontal = Spacing.lg, vertical = if (compactHeight) 6.dp else 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compactHeight) 2.dp else Spacing.sm)
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    AnimatedRecordingDot(isPaused = state.isPaused)
-                                    Text(
-                                        text = when {
-                                            state.isFinishing -> s.notifSaving
-                                            state.isPaused -> s.recordingPaused
-                                            else -> s.activeRecordingBanner
-                                        },
-                                        color = if (state.isPaused) colors.warning else colors.liveRed,
-                                        style = VantaType.monoBadge,
-                                        maxLines = 1
-                                    )
-                                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                            ) {
                                 Text(
-                                    text = AsrTextFormatter.formatDurationMs(state.durationMs),
+                                    text = clock,
                                     color = colors.textPrimary,
-                                    style = if (compactHeight) {
-                                        VantaType.heroTimer.copy(fontSize = VantaType.docTitle.fontSize, lineHeight = VantaType.docTitle.lineHeight)
-                                    } else {
-                                        VantaType.heroTimer
-                                    }
+                                    style = when {
+                                        compactHeight -> VantaType.docTitle
+                                        narrow || clock.length > 7 -> VantaType.heroTimer.copy(
+                                            fontSize = 30.sp, lineHeight = 38.sp, letterSpacing = (-0.7).sp
+                                        )
+                                        else -> VantaType.heroTimer
+                                    },
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.weight(1f))
+                                if (!state.isFinishing) AnimatedRecordingDot(isPaused = state.isPaused)
+                                Text(
+                                    text = when {
+                                        state.isFinishing -> s.notifSaving
+                                        state.isPaused -> s.recordingPaused
+                                        else -> s.activeRecordingBanner
+                                    },
+                                    color = statusColor, style = VantaType.sectionLabel,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis
                                 )
                             }
-
                             LiveWaveformView(
-                                waveform = waveform,
-                                isActive = state.isActive,
+                                waveform = waveform, isActive = state.isActive,
                                 isPaused = state.isPaused || state.isFinishing,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(if (compactHeight) 36.dp else 52.dp)
+                                modifier = Modifier.height(if (compactHeight) 26.dp else 60.dp)
                             )
                         }
 

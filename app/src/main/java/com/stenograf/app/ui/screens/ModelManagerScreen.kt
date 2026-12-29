@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -64,7 +66,6 @@ import com.stenograf.app.data.prefs.RecognitionAudioFilter
 import com.stenograf.app.i18n.AppLocaleManager
 import com.stenograf.app.i18n.LocalExtraStrings
 import com.stenograf.app.i18n.LocalStrings
-import com.stenograf.app.ui.components.GlassScaffold
 import com.stenograf.app.ui.components.SectionHeader
 import com.stenograf.app.ui.components.SheetOptionRow
 import com.stenograf.app.ui.components.VantaBottomSheet
@@ -72,6 +73,7 @@ import com.stenograf.app.ui.components.VantaDialog
 import com.stenograf.app.ui.components.VantaIconButton
 import com.stenograf.app.ui.components.VantaLinearProgressTrack
 import com.stenograf.app.ui.components.VantaPrimaryButton
+import com.stenograf.app.ui.components.VantaScaffold
 import com.stenograf.app.ui.components.VantaSearchField
 import com.stenograf.app.ui.components.VantaSheetActionRow
 import com.stenograf.app.ui.components.VantaTonalButton
@@ -167,7 +169,7 @@ fun ModelManagerScreen(
         AudioTreatment.entries.mapNotNull { statusesById[it.modelId] }
     }
 
-    GlassScaffold(topBar = {
+    VantaScaffold(topBar = {
         VantaTopBar(onBack = onBack, title = LocalExtraStrings.current.modelsShort) {
             if (isCheckingUpdates) {
                 CircularProgressIndicator(
@@ -199,13 +201,12 @@ fun ModelManagerScreen(
         ) {
             // Segmented Switcher
             item(key = "category") {
-                val trackShape = remember { RoundedCornerShape(Radius.pill) }
+                val trackShape = remember { RoundedCornerShape(Radius.sm) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(trackShape)
-                        .background(colors.surfaceRecessed)
-                        .border(0.75.dp, colors.borderStrong.copy(alpha = if (colors.isDark) 0.35f else 0.7f), trackShape)
+                        .background(if (colors.isDark) colors.surface else colors.surfaceRecessed)
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -236,9 +237,9 @@ fun ModelManagerScreen(
                     ActiveEngineBanner(
                         title = preset.label(strings),
                         subtitle = if (activeModelSpec.id == TinyAsrCatalog.GIGAAM_V4) {
-                            if (russian) "Активный офлайн-движок · GigaAM v4 (макс. точность)" else "Active offline engine · GigaAM v4"
+                            if (russian) "На устройстве · GigaAM v4" else "Active offline engine · GigaAM v4"
                         } else {
-                            if (russian) "Активный офлайн-движок · TinyASR (быстрый)" else "Active offline engine · TinyASR"
+                            if (russian) "На устройстве · TinyASR" else "Active offline engine · TinyASR"
                         },
                         canSwitchLanguage = activeModelPresets.size > 1,
                         actionLabel = if (russian) "Язык" else "Language",
@@ -608,62 +609,31 @@ private fun ActiveEngineBanner(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.surface)
-            .border(0.9.dp, colors.accent.copy(alpha = 0.36f), shape)
-            .padding(horizontal = Spacing.md, vertical = 13.dp),
+            .clickable(enabled = canSwitchLanguage, onClick = onAction)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(Radius.sm))
-                .background(colors.accentSoft)
-                .border(0.6.dp, colors.accent.copy(alpha = 0.28f), RoundedCornerShape(Radius.sm)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Rounded.Layers, contentDescription = null, tint = colors.accent, modifier = Modifier.size(19.dp))
-        }
+        Icon(Icons.Rounded.Layers, contentDescription = null, tint = colors.accent, modifier = Modifier.size(23.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = subtitle,
                 color = colors.accent,
-                style = VantaType.monoBadge,
-                maxLines = 1,
+                style = VantaType.monoMetric,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = title,
                 color = colors.textPrimary,
                 style = VantaType.cardTitle,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
         if (canSwitchLanguage) {
-            val pillShape = remember { RoundedCornerShape(Radius.pill) }
-            Row(
-                modifier = Modifier
-                    .pressScale(pressedScale = 0.94f)
-                    .clip(pillShape)
-                    .background(colors.accentSoft)
-                    .border(0.6.dp, colors.accent.copy(alpha = 0.32f), pillShape)
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = actionLabel,
-                    color = colors.accent,
-                    style = VantaType.monoBadge
-                )
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
+            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = actionLabel,
+                tint = colors.textSecondary, modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -695,11 +665,6 @@ private fun SpeechModelCard(
     val sizeText = remember(spec.expectedTotalBytes) { formatStorageSize(spec.expectedTotalBytes) }
 
     val cardShape = remember { RoundedCornerShape(Radius.lg) }
-    val cardBorder by animateColorAsState(
-        targetValue = if (isActive) colors.accent.copy(alpha = 0.50f) else colors.borderStrong.copy(alpha = if (colors.isDark) 0.36f else 0.75f),
-        animationSpec = Motion.fastTween(),
-        label = "model_card_border"
-    )
 
     Column(
         modifier = modifier
@@ -707,9 +672,8 @@ private fun SpeechModelCard(
             .pressScale(pressedScale = 0.988f)
             .clip(cardShape)
             .background(colors.surface)
-            .border(if (isActive) 1.dp else 0.75.dp, cardBorder, cardShape)
             .clickable(onClick = onOpenDetails)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
@@ -722,41 +686,41 @@ private fun SpeechModelCard(
                     text = title,
                     color = colors.textPrimary,
                     style = VantaType.cardTitle,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${meta.strengthTag} · $sizeText · ${meta.modeLabel}",
                     color = if (isActive) colors.accent else colors.textMuted,
-                    style = VantaType.monoBadge,
-                    maxLines = 1,
+                    style = VantaType.monoMetric,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Single clean contextual action pill (zero 3-dot clutter)
             if (transfer == null) {
-                val pillShape = remember { RoundedCornerShape(Radius.pill) }
+                val pillShape = remember { RoundedCornerShape(Radius.sm) }
                 when {
                     !ready -> {
                         Row(
                             modifier = Modifier
                                 .pressScale(pressedScale = 0.94f)
                                 .clip(pillShape)
-                                .background(colors.accent)
+                                .background(colors.accentSoft)
                                 .clickable {
                                     haptics.click()
                                     onDownload(spec.id)
                                 }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .heightIn(min = 42.dp)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Rounded.Download, null, tint = colors.onAccent, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Rounded.Download, null, tint = colors.accent, modifier = Modifier.size(17.dp))
                             Text(
                                 text = if (status.isIncomplete) strings.modelResumeButton else strings.modelDownloadButton,
-                                color = colors.onAccent,
-                                style = VantaType.monoBadge
+                                color = colors.accent,
+                                style = VantaType.monoMetric
                             )
                         }
                     }
@@ -765,7 +729,6 @@ private fun SpeechModelCard(
                             modifier = Modifier
                                 .clip(pillShape)
                                 .background(colors.successSoft)
-                                .border(0.6.dp, colors.success.copy(alpha = 0.30f), pillShape)
                                 .then(
                                     if (presets.size > 1) Modifier.clickable {
                                         haptics.tick()
@@ -780,7 +743,7 @@ private fun SpeechModelCard(
                             Text(
                                 text = if (presets.size > 1) activePresetLabel else (if (russian) "Активна" else "Active"),
                                 color = colors.success,
-                                style = VantaType.monoBadge
+                                style = VantaType.monoMetric
                             )
                         }
                     }
@@ -789,13 +752,12 @@ private fun SpeechModelCard(
                             modifier = Modifier
                                 .clip(pillShape)
                                 .background(colors.surfaceElevated)
-                                .border(0.6.dp, colors.borderStrong.copy(alpha = 0.5f), pillShape)
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = if (russian) "Готова" else "Ready",
                                 color = colors.textSecondary,
-                                style = VantaType.monoBadge
+                                style = VantaType.monoMetric
                             )
                         }
                     }
@@ -805,18 +767,18 @@ private fun SpeechModelCard(
                                 .pressScale(pressedScale = 0.94f)
                                 .clip(pillShape)
                                 .background(colors.accentSoft)
-                                .border(0.6.dp, colors.accent.copy(alpha = 0.30f), pillShape)
                                 .clickable {
                                     haptics.tick()
                                     if (presets.size == 1) onSelectPreset(presets.single().id)
                                     else onOpenLanguagePicker()
                                 }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .heightIn(min = 42.dp)
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
                         ) {
                             Text(
                                 text = if (russian) "Выбрать" else "Select",
                                 color = colors.accent,
-                                style = VantaType.monoBadge
+                                style = VantaType.monoMetric
                             )
                         }
                     }
@@ -857,14 +819,14 @@ private fun AudioFilterCard(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalStenografColors.current
-    val pillShape = remember { RoundedCornerShape(Radius.pill) }
+    val pillShape = remember { RoundedCornerShape(Radius.sm) }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .pressScale(pressedScale = 0.988f)
             .vantaSurfaceCard(colors, radius = Radius.lg, elevated = false)
             .clickable(onClick = onCardClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
@@ -877,7 +839,7 @@ private fun AudioFilterCard(
                     text = title,
                     color = colors.textPrimary,
                     style = VantaType.cardTitle,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 val subMeta = listOfNotNull(
@@ -888,8 +850,8 @@ private fun AudioFilterCard(
                 Text(
                     text = subMeta,
                     color = if (isRecommended) colors.accent else colors.textMuted,
-                    style = VantaType.monoBadge,
-                    maxLines = 1,
+                    style = VantaType.monoMetric,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -907,7 +869,7 @@ private fun AudioFilterCard(
                         Text(
                             text = if (title.any { it in 'А'..'я' }) "Готов" else "Ready",
                             color = colors.success,
-                            style = VantaType.monoBadge
+                            style = VantaType.monoMetric
                         )
                     }
                 } else {
@@ -915,17 +877,18 @@ private fun AudioFilterCard(
                         modifier = Modifier
                             .pressScale(pressedScale = 0.94f)
                             .clip(pillShape)
-                            .background(colors.accent)
+                            .background(colors.accentSoft)
                             .clickable(onClick = onDownload)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .heightIn(min = 42.dp)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Rounded.Download, null, tint = colors.onAccent, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Rounded.Download, null, tint = colors.accent, modifier = Modifier.size(17.dp))
                         Text(
                             text = if (title.any { it in 'А'..'я' }) "Скачать" else "Download",
-                            color = colors.onAccent,
-                            style = VantaType.monoBadge
+                            color = colors.accent,
+                            style = VantaType.monoMetric
                         )
                     }
                 }
@@ -965,21 +928,15 @@ private fun ModelSegmentTab(
         animationSpec = Motion.fastTween(),
         label = "seg_tab_fg"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) colors.borderStrong.copy(alpha = 0.55f) else Color.Transparent,
-        animationSpec = Motion.fastTween(),
-        label = "seg_tab_border"
-    )
-    val shape = remember { RoundedCornerShape(Radius.pill) }
+    val shape = remember { RoundedCornerShape(Radius.sm) }
     Box(
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 44.dp)
             .pressScale(pressedScale = 0.96f)
             .clip(shape)
             .background(bg)
-            .border(0.75.dp, borderColor, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = Spacing.md, vertical = 8.dp),
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = Spacing.xs, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(

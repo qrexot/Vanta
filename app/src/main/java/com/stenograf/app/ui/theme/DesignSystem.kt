@@ -6,12 +6,9 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -42,9 +39,9 @@ object Spacing {
 object Radius {
     val xxs = 4.dp
     val xs = 8.dp
-    val sm = 10.dp
-    val md = 14.dp
-    val lg = 18.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
     val xl = 24.dp
     val pill = 999.dp
 }
@@ -187,10 +184,6 @@ private class PressScaleNode(
     }
 }
 
-/**
- * Architectural tonal surface card with subtle top-lit rim border in dark mode
- * and crisp hairline definition in light mode.
- */
 fun Modifier.vantaSurfaceCard(
     colors: StenografColors,
     radius: Dp = Radius.lg,
@@ -198,21 +191,5 @@ fun Modifier.vantaSurfaceCard(
 ): Modifier {
     val shape = RoundedCornerShape(radius)
     val bg = if (elevated) colors.surfaceElevated else colors.surface
-    return if (colors.isDark) {
-        val rimBrush = Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (elevated) 0.11f else 0.08f),
-                colors.borderStrong.copy(alpha = 0.24f)
-            )
-        )
-        this
-            .clip(shape)
-            .background(bg)
-            .border(0.75.dp, rimBrush, shape)
-    } else {
-        this
-            .clip(shape)
-            .background(bg)
-            .border(0.75.dp, colors.border, shape)
-    }
+    return this.clip(shape).background(bg)
 }

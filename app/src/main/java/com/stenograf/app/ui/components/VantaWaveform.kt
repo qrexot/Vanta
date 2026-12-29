@@ -32,13 +32,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import com.stenograf.app.ui.theme.LocalStenografColors
 import com.stenograf.app.ui.theme.Motion
 import com.stenograf.app.ui.theme.rememberVantaHaptics
+import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
-import kotlin.math.abs
 
 @Immutable
 data class BookmarkMarker(val sec: Float)
@@ -87,10 +91,6 @@ private class WaveformBuffer {
     }
 }
 
-/**
- * Zero-allocation, zero-recomposition studio oscilloscope ribbon for real-time audio capture.
- * Reads animation progress strictly in the Canvas draw phase for locked 60/120 FPS performance.
- */
 @Composable
 internal fun LiveWaveformView(
     waveform: Flow<List<Float>>,
@@ -136,26 +136,26 @@ internal fun LiveWaveformView(
         animationSpec = Motion.mediumTween(),
         label = "waveform_color"
     )
-    val baselineColor = colors.borderStrong.copy(alpha = 0.45f)
-
-    Canvas(modifier = modifier.fillMaxWidth().heightIn(min = 36.dp)) {
+    Canvas(modifier = modifier.fillMaxWidth().heightIn(min = 26.dp)) {
         val p = progress.value
         val count = buffer.count
-        val centerY = size.height / 2f
-
-        drawLine(
-            color = baselineColor,
-            start = Offset(0f, centerY),
-            end = Offset(size.width, centerY),
-            strokeWidth = 0.75.dp.toPx()
-        )
+        val marks = (size.width / 6.dp.toPx()).toInt().coerceAtLeast(1)
+        val centerY = (size.height - 8.dp.toPx()) / 2f
+        for (i in 0..marks) {
+            val x = i * size.width / marks
+            val tick = if (i % 5 == 0) 6.dp else 2.5.dp
+            drawLine(colors.borderStrong, Offset(x, size.height - tick.toPx()), Offset(x, size.height), 1.dp.toPx())
+        }
+        if (count == 0) {
+            drawLine(colors.borderStrong, Offset(0f, centerY), Offset(size.width, centerY), 1.dp.toPx())
+        }
 
         if (count <= 0) return@Canvas
 
         val step = size.width / count
-        val barWidth = (step * 0.56f).coerceIn(1.8.dp.toPx(), 3.8.dp.toPx())
+        val barWidth = (step * 0.6f).coerceIn(1f, 3.5.dp.toPx())
         val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
-        val maxHalf = (size.height / 2f - 3.dp.toPx()).coerceAtLeast(1f)
+        val maxHalf = (centerY - 1.dp.toPx()).coerceAtLeast(1f)
         val minHalf = 1.25.dp.toPx()
         val tint = activeColor
         val denom = (count - 1).coerceAtLeast(1).toFloat()
@@ -165,9 +165,9 @@ internal fun LiveWaveformView(
             val halfH = (amp * maxHalf).coerceAtLeast(minHalf)
             val x = step * i + (step - barWidth) / 2f
             val recency = i / denom
-            val recencyAlpha = 0.34f + 0.66f * recency
+            val recencyAlpha = 0.65f + 0.35f * recency
             val intensity = (amp * 4.5f).coerceAtMost(1f)
-            val alpha = ((0.16f + 0.84f * intensity) * recencyAlpha).coerceIn(0.08f, 1f)
+            val alpha = ((0.36f + 0.64f * intensity) * recencyAlpha).coerceIn(0.08f, 1f)
             drawRoundRect(
                 color = tint.copy(alpha = alpha),
                 topLeft = Offset(x, centerY - halfH),
@@ -236,7 +236,14 @@ fun WaveformScrubberWithBookmarks(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(54.dp)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(liveFraction, 0f..1f)
+                setProgress {
+                    seekForFraction(it)
+                    true
+                }
+            }
             .pointerInput(safeDuration) {
                 detectTapGestures { offset ->
                     haptics.tick()
@@ -272,12 +279,12 @@ fun WaveformScrubberWithBookmarks(
             val centerY = size.height / 2f
             val displayFraction = if (isDragging) dragFraction else playheadFraction
             val playheadX = padX + trackW * displayFraction
-            val unplayedColor = colors.borderStrong.copy(alpha = 0.62f)
+            val unplayedColor = colors.textMuted.copy(alpha = 0.54f)
 
             if (waveformPeaks.isNotEmpty()) {
                 val count = waveformPeaks.size
                 val step = trackW / count
-                val barW = (step * 0.56f).coerceIn(1.8.dp.toPx(), 3.8.dp.toPx())
+                val barW = (step * 0.6f).coerceIn(1f, 3.5.dp.toPx())
                 val barRadius = CornerRadius(barW / 2f, barW / 2f)
                 val maxHalf = size.height * 0.36f
                 val minHalf = 2.dp.toPx()

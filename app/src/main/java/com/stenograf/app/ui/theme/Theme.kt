@@ -11,16 +11,27 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.sp
 import com.stenograf.app.R
 import com.stenograf.app.data.prefs.ThemeMode
 
-private val VantaSansFontFamily = FontFamily.SansSerif
+// One variable font keeps Cyrillic and Latin headings on the same baseline.
+@OptIn(ExperimentalTextApi::class)
+private val VantaSansFontFamily = FontFamily(
+    listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { weight ->
+        Font(
+            R.font.manrope, weight = weight,
+            variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight))
+        )
+    }
+)
 
 val VantaSerifFontFamily = FontFamily(
     Font(R.font.ibm_plex_serif_regular, FontWeight.Normal),
@@ -58,58 +69,58 @@ data class StenografColors(
 
 private val DarkPalette = StenografColors(
     isDark = true,
-    bg = Color(0xFF0C1016),
-    surfaceRecessed = Color(0xFF080B10),
-    surface = Color(0xFF141A22),
-    surfaceElevated = Color(0xFF1B232E),
-    surfaceHighlight = Color(0xFF232D3B),
-    border = Color(0xFF1E2733),
-    borderStrong = Color(0xFF2E3B4D),
-    textPrimary = Color(0xFFF2F5F9),
-    textSecondary = Color(0xFF8C9BB0),
-    textMuted = Color(0xFF5D6C80),
-    accent = Color(0xFF4DA3FF),
-    onAccent = Color(0xFFFFFFFF),
-    accentSoft = Color(0x1F4DA3FF),
-    liveRed = Color(0xFFFF5454),
-    liveRedSoft = Color(0x22FF5454),
-    destructive = Color(0xFFF25555),
-    destructiveSoft = Color(0x20F25555),
-    onDestructive = Color(0xFFFFFFFF),
-    warning = Color(0xFFF5A524),
-    warningSoft = Color(0x20F5A524),
-    onWarning = Color(0xFF1B1302),
-    success = Color(0xFF34D399),
-    successSoft = Color(0x1D34D399),
-    highlightWord = Color(0x474DA3FF)
+    bg = Color(0xFF101212),
+    surfaceRecessed = Color(0xFF0B0D0D),
+    surface = Color(0xFF1A1D1D),
+    surfaceElevated = Color(0xFF222625),
+    surfaceHighlight = Color(0xFF2B302F),
+    border = Color(0xFF2C3130),
+    borderStrong = Color(0xFF414A47),
+    textPrimary = Color(0xFFF3F6F4),
+    textSecondary = Color(0xFFB6BFBC),
+    textMuted = Color(0xFF929F9B),
+    accent = Color(0xFF79E2BA),
+    onAccent = Color(0xFF09291F),
+    accentSoft = Color(0x2079E2BA),
+    liveRed = Color(0xFFFF796B),
+    liveRedSoft = Color(0x20FF796B),
+    destructive = Color(0xFFFF8075),
+    destructiveSoft = Color(0x21FF8075),
+    onDestructive = Color(0xFF350904),
+    warning = Color(0xFFF5C375),
+    warningSoft = Color(0x20F5C375),
+    onWarning = Color(0xFF271904),
+    success = Color(0xFF84D6B1),
+    successSoft = Color(0x1F84D6B1),
+    highlightWord = Color(0x4779E2BA)
 )
 
 private val LightPalette = StenografColors(
     isDark = false,
-    bg = Color(0xFFF4F6F9),
-    surfaceRecessed = Color(0xFFEBEEF3),
+    bg = Color(0xFFF6F7F5),
+    surfaceRecessed = Color(0xFFEDEFEC),
     surface = Color(0xFFFFFFFF),
     surfaceElevated = Color(0xFFFFFFFF),
-    surfaceHighlight = Color(0xFFE7ECF3),
-    border = Color(0xFFE3E7EE),
-    borderStrong = Color(0xFFCCD4DF),
-    textPrimary = Color(0xFF141A22),
-    textSecondary = Color(0xFF5D6878),
-    textMuted = Color(0xFF8B95A5),
-    accent = Color(0xFF257CE0),
+    surfaceHighlight = Color(0xFFE4E9E6),
+    border = Color(0xFFDDE3DF),
+    borderStrong = Color(0xFFC4CDC8),
+    textPrimary = Color(0xFF14201D),
+    textSecondary = Color(0xFF495952),
+    textMuted = Color(0xFF606F69),
+    accent = Color(0xFF006B50),
     onAccent = Color(0xFFFFFFFF),
-    accentSoft = Color(0x17257CE0),
-    liveRed = Color(0xFFE53935),
-    liveRedSoft = Color(0x16E53935),
-    destructive = Color(0xFFD93025),
-    destructiveSoft = Color(0x15D93025),
+    accentSoft = Color(0x16006B50),
+    liveRed = Color(0xFFBD3028),
+    liveRedSoft = Color(0x16BD3028),
+    destructive = Color(0xFFB42D25),
+    destructiveSoft = Color(0x15BD3028),
     onDestructive = Color(0xFFFFFFFF),
-    warning = Color(0xFFD97706),
-    warningSoft = Color(0x16D97706),
+    warning = Color(0xFF875000),
+    warningSoft = Color(0x18BB7500),
     onWarning = Color(0xFFFFFFFF),
-    success = Color(0xFF169956),
-    successSoft = Color(0x16169956),
-    highlightWord = Color(0x2E257CE0)
+    success = Color(0xFF10674A),
+    successSoft = Color(0x1610674A),
+    highlightWord = Color(0x3300966A)
 )
 
 @Immutable
@@ -123,29 +134,29 @@ object VantaType {
     val cardTitle = TextStyle(
         fontFamily = VantaSansFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.5.sp,
-        lineHeight = 21.sp,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
         letterSpacing = (-0.15).sp
     )
     val bodySmall = TextStyle(
         fontFamily = VantaSansFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.5.sp
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp
     )
     val pageTitle = TextStyle(
         fontFamily = VantaSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 21.sp,
-        lineHeight = 27.sp,
-        letterSpacing = (-0.35).sp
+        fontSize = 26.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.85).sp
     )
     val docTitle = TextStyle(
         fontFamily = VantaSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.25).sp
+        fontSize = 23.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.55).sp
     )
     val sheetTitle = TextStyle(
         fontFamily = VantaSansFontFamily,
@@ -164,9 +175,9 @@ object VantaType {
     val sectionLabel = TextStyle(
         fontFamily = VantaSansFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.3.sp
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.15.sp
     )
     val monoMetric = TextStyle(
         fontFamily = VantaSansFontFamily,
@@ -185,9 +196,9 @@ object VantaType {
     val heroTimer = TextStyle(
         fontFamily = VantaSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.6).sp,
+        fontSize = 42.sp,
+        lineHeight = 50.sp,
+        letterSpacing = (-1.5).sp,
         fontFeatureSettings = "tnum"
     )
 
@@ -202,7 +213,7 @@ object VantaType {
             teleprompter && sizeTier == 1 -> 24.sp to 35.sp
             teleprompter -> 28.sp to 41.sp
             sizeTier <= 0 -> 15.sp to 21.sp
-            sizeTier == 1 -> 17.sp to 24.5.sp
+            sizeTier == 1 -> 17.sp to 26.sp
             else -> 20.sp to 28.5.sp
         }
         return TextStyle(
@@ -222,6 +233,11 @@ private fun StenografColors.toMaterial3(): ColorScheme {
         darkColorScheme(
             primary = accent,
             onPrimary = onAccent,
+            secondary = accent,
+            onSecondary = onAccent,
+            secondaryContainer = accentSoft,
+            onSecondaryContainer = accent,
+            surfaceTint = Color.Transparent,
             primaryContainer = surfaceElevated,
             onPrimaryContainer = accent,
             surfaceContainer = surface,
@@ -242,6 +258,11 @@ private fun StenografColors.toMaterial3(): ColorScheme {
         lightColorScheme(
             primary = accent,
             onPrimary = onAccent,
+            secondary = accent,
+            onSecondary = onAccent,
+            secondaryContainer = accentSoft,
+            onSecondaryContainer = accent,
+            surfaceTint = Color.Transparent,
             primaryContainer = surfaceElevated,
             onPrimaryContainer = accent,
             surfaceContainer = surface,
@@ -268,6 +289,7 @@ private val StenografTypography = Typography(
     bodyLarge = VantaType.body,
     bodyMedium = VantaType.body,
     bodySmall = VantaType.bodySmall,
+    labelLarge = VantaType.rowLabel,
     labelMedium = VantaType.sectionLabel,
     labelSmall = VantaType.monoBadge
 )
