@@ -41,3 +41,10 @@ target_link_libraries(tinyasr_jni
     m
     dl
 )
+
+# NDK r27 defaults to 4 KiB segments. Keep JNI loadable on 16 KiB Android devices.
+if(ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64")
+    target_link_options(tinyasr_jni PRIVATE
+        "-Wl,-z,max-page-size=16384"
+        "-Wl,-z,common-page-size=16384")
+endif()
