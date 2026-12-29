@@ -41,6 +41,10 @@ internal fun preserveTranscriptAnnotations(
     val markers = original.filter { it.isBookmark }.map {
         it.copy(endSec = it.startSec, text = "", wordsJson = "", speaker = null)
     }
-    return (markers + restored).sortedBy { it.startSec }
-        .mapIndexed { index, paragraph -> paragraph.copy(orderIndex = index) }
+    return orderWithBookmarks(restored, markers)
 }
+
+/** Standalone time markers precede speech that starts at the same instant. */
+internal fun orderWithBookmarks(speech: List<ParagraphEntity>, markers: List<ParagraphEntity>) =
+    (markers + speech).sortedBy { it.startSec }
+        .mapIndexed { index, paragraph -> paragraph.copy(orderIndex = index) }

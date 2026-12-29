@@ -157,6 +157,7 @@ class MainActivity : ComponentActivity() {
 
     private var boundService: RecordingForegroundService? = null
     private var serviceBound = false
+    private var showLiveRecording by mutableStateOf(false)
     private var incomingMediaUri by mutableStateOf<Uri?>(null)
 
     private fun extractIncomingMediaUri(intent: Intent?): Uri? {
@@ -178,6 +179,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        showLiveRecording = intent.action == RecordingForegroundService.ACTION_OPEN
         extractIncomingMediaUri(intent)?.let { incomingMediaUri = it }
     }
 
@@ -210,7 +212,10 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) incomingMediaUri = extractIncomingMediaUri(intent)
+        if (savedInstanceState == null) {
+            incomingMediaUri = extractIncomingMediaUri(intent)
+            showLiveRecording = intent.action == RecordingForegroundService.ACTION_OPEN
+        }
         val app = application as StenografApp
 
         setContent {
@@ -255,6 +260,8 @@ class MainActivity : ComponentActivity() {
                     StenografRoot(
                         app = app,
                         settings = settings,
+                        showLiveRecording = showLiveRecording,
+                        onConsumeRecordingIntent = { showLiveRecording = false },
                         incomingMediaUri = incomingMediaUri,
                         onConsumeIncomingMediaUri = { incomingMediaUri = null },
                         getService = { boundService }
@@ -269,6 +276,8 @@ class MainActivity : ComponentActivity() {
 private fun StenografRoot(
     app: StenografApp,
     settings: AppSettings,
+    showLiveRecording: Boolean,
+    onConsumeRecordingIntent: () -> Unit,
     incomingMediaUri: Uri?,
     onConsumeIncomingMediaUri: () -> Unit,
     getService: () -> RecordingForegroundService?
@@ -289,6 +298,8 @@ private fun StenografRoot(
                 isStarting = state.isStarting,
                 isFinishing = state.isFinishing,
                 isPaused = state.isPaused,
+                waitingForMic = state.waitingForMic,
+                statusNotice = state.statusNotice,
                 durationMs = (state.durationMs / 1000L) * 1000L,
                 waveform = emptyList(),
                 finishedRecordingId = state.finishedRecordingId,
@@ -344,6 +355,18 @@ private fun StenografRoot(
             android.util.Log.w("Vanta", "Could not open recording", failure)
             scope.launch { snackbarHostState.showSnackbar(s.micAccessFailed) }
         }
+    }
+
+    LaunchedEffect(showLiveRecording) {
+        if (!showLiveRecording) return@LaunchedEffect
+        val live = RecordingForegroundService.uiState.value
+        if ((live.isActive || live.isStarting || live.isFinishing) &&
+            navController.currentDestination?.route != "recording") {
+            if (!navController.popBackStack("recording", inclusive = false)) {
+                openRecording(requestStart = false)
+            }
+        }
+        onConsumeRecordingIntent()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -1050,25 +1073,25 @@ private fun StenografRoot(
             NavHost(
                 navController = navController,
                 startDestination = "library",
-                modifier = Modifier.clipToBounds(),
+                modifier = Modifier.background(snackbarColors.bg).clipToBounds(),
                 enterTransition = {
-                    slideInHorizontally(Motion.screenTween()) { navigationDirection * it / 5 } + fadeIn(Motion.mediumTween())
+                    slideInHorizontally(Motion.screenTween()) { navigationDirection * it / 9 } + fadeIn(Motion.mediumTween())
                 },
                 exitTransition = {
-                    slideOutHorizontally(Motion.screenTween()) { -navigationDirection * it / 12 } + fadeOut(Motion.exitTween())
+                    slideOutHorizontally(Motion.screenTween()) { -navigationDirection * it / 22 } + fadeOut(Motion.exitTween())
                 },
                 popEnterTransition = {
-                    slideInHorizontally(Motion.screenTween()) { -navigationDirection * it / 12 } + fadeIn(Motion.fastTween())
+                    slideInHorizontally(Motion.screenTween()) { -navigationDirection * it / 22 } + fadeIn(Motion.fastTween())
                 },
                 popExitTransition = {
-                    slideOutHorizontally(Motion.screenTween()) { navigationDirection * it / 5 } + fadeOut(Motion.exitTween())
+                    slideOutHorizontally(Motion.screenTween()) { navigationDirection * it / 9 } + fadeOut(Motion.exitTween())
                 }
             ) {
                 composable("library") {
                     val pager = rememberPagerState { 3 }
                     var scrollToTopRequest by remember { mutableIntStateOf(0) }
                     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                    val dockVisible = !(pager.currentPage == 0 && librarySelectionMode) && !imeVisible
+                    val dockVisible = !(pager.settledPage == 0 && librarySelectionMode) && !imeVisible
                     val dockClearance = 68.dp
                     val dockTabs = remember(s.recordingsTitle, extraStrings.modelsShort, s.settings) {
                         listOf(
@@ -1105,10 +1128,10 @@ private fun StenografRoot(
                             VantaNavigationBar(
                                 tabs = dockTabs,
                                 pagePositionProvider = { pager.currentPage + pager.currentPageOffsetFraction },
-                                settledIndex = pager.settledPage,
+                                settledIndex = pager.currentPage,
                                 onSelect = { tab ->
-                                    if (tab == 0 && pager.settledPage == 0) scrollToTopRequest++
-                                    else goToTab(tab)
+                                    if (tab != pager.settledPage || pager.isScrollInProgress) goToTab(tab)
+                                    else if (tab == 0) scrollToTopRequest++
                                 }
                             )
                         }
@@ -1173,7 +1196,7 @@ private fun StenografRoot(
                         onAddBookmark = { note ->
                             val svc = getService()
                             if (svc != null) svc.addBookmark(note)
-                            else RecordingForegroundService.sendAction(context, RecordingForegroundService.ACTION_BOOKMARK)
+                            else RecordingForegroundService.sendAction(context, RecordingForegroundService.ACTION_BOOKMARK, note)
                         },
                         onCycleFontSize = {
                             scope.launch {

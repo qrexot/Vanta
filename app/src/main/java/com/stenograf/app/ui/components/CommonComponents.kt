@@ -152,7 +152,8 @@ fun VantaIconButton(
     containerColor: Color = Color.Transparent,
     active: Boolean = false,
     size: Dp = 48.dp,
-    iconSize: Dp = 22.dp
+    iconSize: Dp = 22.dp,
+    enabled: Boolean = true
 ) {
     val colors = LocalStenografColors.current
     val bg by animateColorAsState(
@@ -161,7 +162,7 @@ fun VantaIconButton(
         label = "icon_btn_bg"
     )
     val resolvedTint by animateColorAsState(
-        targetValue = if (active) colors.accent else tint,
+        targetValue = if (!enabled) colors.textMuted else if (active) colors.accent else tint,
         animationSpec = Motion.fastTween(),
         label = "icon_btn_tint"
     )
@@ -169,10 +170,10 @@ fun VantaIconButton(
     Box(
         modifier = modifier
             .size(size)
-            .pressScale(pressedScale = 0.90f)
+            .pressScale(enabled = enabled, pressedScale = 0.94f)
             .clip(shape)
             .background(bg)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(

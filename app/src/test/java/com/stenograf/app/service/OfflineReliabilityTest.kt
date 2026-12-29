@@ -83,6 +83,19 @@ class OfflineReliabilityTest {
         assertArrayEquals(shortArrayOf(), filter.drain())
     }
 
+    @Test
+    fun cloudMarkersKeepLabelsAndSpeechIdsAtEqualAndIntermediateOffsets() {
+        val rows = listOf(paragraph(0f, 3f, "А", 7L), paragraph(8f, 10f, "Б", 12L))
+        val marks = listOf(8f, 5f, 11f).map { at ->
+            paragraph(at, at, null).copy(isBookmark = true, bookmarkLabel = "Метка $at", text = "")
+        }
+        val result = orderWithBookmarks(rows, marks)
+        assertEquals(listOf(0, 1, 2, 3, 4), result.map { it.orderIndex })
+        assertEquals(listOf(7L, 0L, 0L, 12L, 0L), result.map { it.id })
+        assertEquals(listOf("Метка 5.0", "Метка 8.0", "Метка 11.0"), result.mapNotNull { it.bookmarkLabel })
+        assertEquals(listOf("А", "Б"), result.mapNotNull { it.speaker })
+    }
+
     private fun paragraph(from: Float, to: Float, speaker: String?, id: Long = 0L) = ParagraphEntity(
         id = id, recordingId = 1L, orderIndex = 0, startSec = from, endSec = to,
         text = "Реплика", wordsJson = "", speaker = speaker

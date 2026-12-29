@@ -92,6 +92,8 @@ data class LiveRecordingUiState(
     val isStarting: Boolean = false,
     val isPaused: Boolean = false,
     val isFinishing: Boolean = false,
+    val waitingForMic: Boolean = false,
+    val pendingCloudMarks: Int = 0,
     val isEngineProcessing: Boolean = false,
     val recordingId: Long = 0L,
     val title: String = "",
@@ -147,6 +149,9 @@ class RecordingForegroundService : Service() {
     private val originalCaptureFailed = AtomicBoolean(false)
     private val capturedAudio = AtomicBoolean(false)
     private val captureDurationMs = AtomicLong(0L)
+    private val resumeGeneration = AtomicLong()
+    // Accessed only on the main thread.
+    private var publishedNotice: RecordingNotice? = null
     private val spoolCaptureFailed = AtomicBoolean(false)
     private val asrCommitLock = Mutex()
     private val asrWritableRecordingId = AtomicLong(0L)
@@ -170,12 +175,14 @@ class RecordingForegroundService : Service() {
         const val CHANNEL_ID = "stenograf_recording_channel"
         const val NOTIFICATION_ID = 1001
 
+        const val ACTION_OPEN = "com.stenograf.app.action.OPEN_RECORDING"
         const val ACTION_START = "com.stenograf.app.action.START_RECORDING"
         const val ACTION_PAUSE = "com.stenograf.app.action.PAUSE_RECORDING"
         const val ACTION_RESUME = "com.stenograf.app.action.RESUME_RECORDING"
         const val ACTION_BOOKMARK = "com.stenograf.app.action.ADD_BOOKMARK"
         const val ACTION_STOP = "com.stenograf.app.action.STOP_RECORDING"
 
+        private const val EXTRA_MARK_LABEL = "extra_mark_label"
         const val EXTRA_FOLDER_ID = "extra_folder_id"
 
         private val _uiState = MutableStateFlow(LiveRecordingUiState())
@@ -189,9 +196,10 @@ class RecordingForegroundService : Service() {
             context.startForegroundService(intent)
         }
 
-        fun sendAction(context: Context, action: String) {
+        fun sendAction(context: Context, action: String, label: String? = null) {
             val intent = Intent(context, RecordingForegroundService::class.java).apply {
                 this.action = action
+                if (label != null) putExtra(EXTRA_MARK_LABEL, label)
             }
             context.startService(intent)
         }
@@ -223,10 +231,10 @@ class RecordingForegroundService : Service() {
                     val folderId = if (intent.hasExtra(EXTRA_FOLDER_ID)) {
                         intent.getLongExtra(EXTRA_FOLDER_ID, -1L).takeIf { it > 0L }
                     } else null
-                    val strings = AppLocaleManager.currentStrings()
+                    captureDurationMs.set(0L)
                     _uiState.value = LiveRecordingUiState(isStarting = true)
                     try {
-                        startForegroundCompat(strings.preparingModel, isPaused = false)
+                        startForegroundCompat()
                     } catch (failure: Exception) {
                         sessionStarting.set(false)
                         reportStartFailure(failure)
@@ -247,7 +255,7 @@ class RecordingForegroundService : Service() {
             }
             ACTION_PAUSE -> pauseRecording()
             ACTION_RESUME -> resumeRecording()
-            ACTION_BOOKMARK -> addBookmark()
+            ACTION_BOOKMARK -> addBookmark(intent.getStringExtra(EXTRA_MARK_LABEL))
             ACTION_STOP -> stopRecording()
         }
         return START_NOT_STICKY
@@ -256,11 +264,13 @@ class RecordingForegroundService : Service() {
     private fun reportStartFailure(failure: Exception) {
         android.util.Log.w("Vanta", "Could not start microphone recording", failure)
         _uiState.value = LiveRecordingUiState(asrError = AppLocaleManager.currentStrings().micAccessFailed)
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun startForegroundCompat(statusText: String, isPaused: Boolean) {
-        val notification = buildNotification(statusText, isPaused)
+    private fun startForegroundCompat() {
+        publishedNotice = RecordingNotice.STARTING
+        val notification = buildNotification(RecordingNotice.STARTING)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(
                 NOTIFICATION_ID,
@@ -289,6 +299,7 @@ class RecordingForegroundService : Service() {
             _uiState.value = LiveRecordingUiState(
                 asrError = strings.criticalStorageStop
             )
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
@@ -359,7 +370,6 @@ class RecordingForegroundService : Service() {
         )
 
         runCatching { acquireWakeLock() }
-        if (!stopRequested.get()) runCatching { updateNotification(strings.notifRecordingActive, isPaused = false) }
 
         val captureFinished = CompletableDeferred<Unit>()
         Thread({
@@ -377,6 +387,7 @@ class RecordingForegroundService : Service() {
                 originalCaptureFailed.set(true)
                 _uiState.update { it.copy(asrError = e.message) }
             } finally {
+                if (!stopRequested.get() && !destroyed.get()) stopRecording()
                 captureClosedFlag.set(true)
                 synchronized(spoolLock) { spoolLock.notifyAll() }
                 captureFinished.complete(Unit)
@@ -492,21 +503,26 @@ class RecordingForegroundService : Service() {
         var silenced = false
         var waitingForMic = false
         val watchdog = MicrophoneWatchdog(lastHeaderSyncMs)
-        val micNotice = if (AppLocaleManager.currentLanguage.value.code == "ru") {
-            "Микрофон временно недоступен. Жду возврата звука…"
-        } else "Microphone unavailable. Waiting for audio to resume…"
+        var announcedGeneration = -1L
 
         fun micUnavailable(waiting: Boolean) {
-            if (waiting == waitingForMic) return
-            waitingForMic = waiting
+            val generation = resumeGeneration.get()
+            if (waiting == waitingForMic && generation == announcedGeneration) return
             if (stopRequested.get() || isPausedFlag.get()) return
-            _uiState.update { state ->
-                if (state.recordingId != rec.id || state.isFinishing || state.isPaused) state
-                else if (waiting) state.copy(statusNotice = micNotice, waveform = List(72) { 0f })
-                else if (state.statusNotice == micNotice) state.copy(statusNotice = null)
-                else state
+            val wasWaiting = waitingForMic
+            waitingForMic = waiting
+            announcedGeneration = generation
+            if (waiting || wasWaiting) {
+                val notice = microphoneNotice()
+                _uiState.update { state ->
+                    if (state.recordingId != rec.id || state.isFinishing || state.isPaused) state
+                    else if (waiting) state.copy(waitingForMic = true, statusNotice = notice,
+                        durationMs = captureDurationMs.get(), waveform = List(72) { 0f })
+                    else state.copy(waitingForMic = false,
+                        statusNotice = state.statusNotice.takeUnless { it == notice })
+                }
             }
-            updateNotification(if (waiting) micNotice else AppLocaleManager.currentStrings().notifRecordingActive, false)
+            refreshNotification(rec.id)
         }
 
         fun releaseMicrophone() {
@@ -663,8 +679,10 @@ class RecordingForegroundService : Service() {
                     silenced = runCatching { input.activeRecordingConfiguration?.isClientSilenced == true }
                         .getOrDefault(false)
                 }
-                micUnavailable(silenced)
-                if (silenced) continue
+                if (silenced) {
+                    micUnavailable(true)
+                    continue
+                }
 
                 // 1. Waveform level (perceptual curve so quiet distant dictation visibly animates meter)
                 var sumSq = 0.0
@@ -719,12 +737,14 @@ class RecordingForegroundService : Service() {
                 val durationMs = (capturedSamples * 1000L) / actualRate
                 // Keep duration independent of UI sampling, including the last partial frame.
                 captureDurationMs.set(durationMs)
+                // Start/re-anchor only after a real frame was written.
+                micUnavailable(false)
                 if (nowMs - lastUiMs >= 40L) {
                     lastUiMs = nowMs
                     val wfCopy = synchronized(waveformHistory) { waveformHistory.toList() }
                     _uiState.update { state ->
                         val cursor = if (state.isGroqEngine) processedSpoolBytes.get() else localDecodedSpoolBytes.get()
-                        if (state.recordingId != rec.id || state.isPaused || state.isFinishing) state
+                        if (state.recordingId != rec.id || state.isPaused || state.isFinishing || state.waitingForMic) state
                         else state.copy(
                             durationMs = durationMs,
                             waveform = wfCopy,
@@ -754,12 +774,6 @@ class RecordingForegroundService : Service() {
                         } catch (failure: Exception) {
                             android.util.Log.w("Vanta", "Could not save progress. Audio capture continues", failure)
                         }
-                    }
-                    if (!stopRequested.get()) {
-                        val sNotif = AppLocaleManager.currentStrings()
-                        val paused = isPausedFlag.get()
-                        val label = if (paused) sNotif.recordingPaused else sNotif.notifRecordingActive
-                        updateNotification("$label · ${AsrTextFormatter.formatDurationMs(durSnapshot)}", isPaused = paused)
                     }
                 }
 
@@ -1470,16 +1484,17 @@ class RecordingForegroundService : Service() {
         _uiState.update { state ->
             state.copy(
                 isPaused = true,
+                waitingForMic = false,
+                durationMs = captureDurationMs.get(),
                 statusNotice = strings.pausedPrompt,
                 waveform = List(72) { 0f }
             )
         }
-        updateNotification("${strings.recordingPaused} · ${AsrTextFormatter.formatDurationMs(_uiState.value.durationMs)}", isPaused = true)
+        refreshNotification()
     }
 
     fun resumeRecording() {
         if (!isRecordingFlag.get() || !isPausedFlag.get() || stopRequested.get()) return
-        val strings = AppLocaleManager.currentStrings()
         if (!isPausedFlag.compareAndSet(true, false) || stopRequested.get()) return
         _uiState.update { state ->
             state.copy(
@@ -1487,18 +1502,24 @@ class RecordingForegroundService : Service() {
                 statusNotice = null
             )
         }
-        updateNotification("${strings.notifRecordingActive} · ${AsrTextFormatter.formatDurationMs(_uiState.value.durationMs)}", isPaused = false)
+        // Even a very quick pause/resume needs a fresh time base on the next frame.
+        resumeGeneration.incrementAndGet()
     }
 
     fun addBookmark(customLabel: String? = null) {
         if (!isRecordingFlag.get() || stopRequested.get()) return
+        val bookmarkMs = captureDurationMs.get()
         val strings = AppLocaleManager.currentStrings()
         val label = customLabel?.takeIf { it.isNotBlank() }
-            ?: "${strings.bookmarkDefaultLabel} ${AsrTextFormatter.formatDurationMs(_uiState.value.durationMs)}"
-        if (!_uiState.value.isGroqEngine) {
-            localParagraphBreaks.add(LocalParagraphBreak(_uiState.value.durationMs / 1000f, label))
+            ?: "${strings.bookmarkDefaultLabel} ${AsrTextFormatter.formatDurationMs(bookmarkMs)}"
+        // Local speech consumes breaks as it catches up. Cloud and trailing
+        // markers are inserted at their captured offsets in completeCapture.
+        localParagraphBreaks.add(LocalParagraphBreak(bookmarkMs / 1000f, label))
+        _uiState.update {
+            it.copy(
+                pendingCloudMarks = it.pendingCloudMarks + if (it.isGroqEngine) 1 else 0,
+                statusNotice = if (it.waitingForMic) it.statusNotice else "${strings.bookmarkAddedNotice}: $label")
         }
-        _uiState.update { it.copy(statusNotice = "${strings.bookmarkAddedNotice}: $label") }
     }
 
     @Synchronized
@@ -1594,10 +1615,14 @@ class RecordingForegroundService : Service() {
         _uiState.update { state ->
             state.copy(
                 isFinishing = true,
+                isPaused = false,
+                waitingForMic = false,
+                durationMs = captureDurationMs.get(),
+                statusNotice = if (state.isPaused || state.waitingForMic) null else state.statusNotice,
                 asrStatusText = strings.notifSaving
             )
         }
-        updateNotification(strings.notifSaving, isPaused = false)
+        refreshNotification()
         synchronized(spoolLock) { spoolLock.notifyAll() }
     }
 
@@ -1629,71 +1654,80 @@ class RecordingForegroundService : Service() {
         notificationManager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(statusText: String, isPaused: Boolean): Notification {
+    private fun microphoneNotice() = if (AppLocaleManager.currentLanguage.value.code == "ru") {
+        "Микрофон недоступен. Ожидание звука…"
+    } else "Microphone unavailable. Waiting for audio…"
+
+    private fun buildNotification(mode: RecordingNotice): Notification {
         val strings = AppLocaleManager.currentStrings()
-        val openAppIntent = PendingIntent.getActivity(
-            this,
-            0,
+        val elapsed = captureDurationMs.get()
+        val base = mode.startTime(System.currentTimeMillis(), elapsed)
+        val paused = mode == RecordingNotice.PAUSED
+        val title = when (mode) {
+            RecordingNotice.STARTING -> strings.preparingModel
+            RecordingNotice.RUNNING -> strings.activeRecordingBanner
+            RecordingNotice.WAITING -> microphoneNotice()
+            RecordingNotice.PAUSED -> strings.recordingPaused
+            RecordingNotice.SAVING -> strings.notifSaving
+        }
+        val accent = when (mode) {
+            RecordingNotice.RUNNING -> 0xFFDE4050.toInt()
+            RecordingNotice.PAUSED, RecordingNotice.WAITING -> 0xFFCA8418.toInt()
+            else -> 0xFF64748B.toInt()
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val open = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+                action = ACTION_OPEN
+                this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }, flags)
+        fun command(code: Int, action: String) = PendingIntent.getService(this, code,
+            Intent(this, RecordingForegroundService::class.java).setAction(action), flags)
 
-        val pauseOrResumeIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, RecordingForegroundService::class.java).apply {
-                action = if (isPaused) ACTION_RESUME else ACTION_PAUSE
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val bookmarkIntent = PendingIntent.getService(
-            this,
-            2,
-            Intent(this, RecordingForegroundService::class.java).apply {
-                action = ACTION_BOOKMARK
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val stopIntent = PendingIntent.getService(
-            this,
-            3,
-            Intent(this, RecordingForegroundService::class.java).apply {
-                action = ACTION_STOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val title = currentRecording?.title ?: strings.appName
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(if (paused) R.drawable.ic_rec_pause else R.drawable.ic_notification)
+            .setColor(accent)
             .setContentTitle(title)
-            .setContentText(statusText)
-            .setContentIntent(openAppIntent)
+            .setContentText(currentRecording?.title?.takeIf { it.isNotBlank() })
+            .setContentIntent(open)
+            .setShowWhen(base != null)
+            .setUsesChronometer(base != null)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .addAction(
-                0,
-                if (isPaused) strings.resumeButton else strings.pauseButton,
-                pauseOrResumeIntent
-            )
-            .addAction(0, strings.bookmarkButton, bookmarkIntent)
-            .addAction(0, strings.stopButton, stopIntent)
-            .build()
+        if (base != null) builder.setWhen(base)
+        else if (mode != RecordingNotice.STARTING) builder.setSubText(AsrTextFormatter.formatDurationMs(elapsed))
+        if (mode.hasTransport) {
+            builder.addAction(
+                if (paused) R.drawable.ic_rec_resume else R.drawable.ic_rec_pause,
+                if (paused) strings.resumeButton else strings.pauseButton,
+                command(1, if (paused) ACTION_RESUME else ACTION_PAUSE))
+            builder.addAction(R.drawable.ic_rec_mark, strings.bookmarkButton, command(2, ACTION_BOOKMARK))
+        }
+        if (mode != RecordingNotice.SAVING) {
+            builder.addAction(R.drawable.ic_rec_stop, strings.stopButton, command(3, ACTION_STOP))
+        }
+        return builder.build()
     }
 
-    private fun updateNotification(statusText: String, isPaused: Boolean) {
-        if (destroyed.get()) return
-        try {
-            notificationManager.notify(NOTIFICATION_ID, buildNotification(statusText, isPaused))
-        } catch (failure: RuntimeException) {
-            android.util.Log.w("Vanta", "Could not refresh recording notification", failure)
+    // Keep Binder and notification work off the audio thread. Read the latest state
+    // here so that a queued mic recovery cannot undo pause, stop or final removal.
+    private fun refreshNotification(id: Long = _uiState.value.recordingId) {
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            val state = _uiState.value
+            if (destroyed.get() || state.recordingId != id ||
+                !(state.isActive || state.isStarting || state.isFinishing)) return@launch
+            val mode = RecordingNotice.resolve(state.isFinishing || stopRequested.get(),
+                state.isPaused, state.waitingForMic, capturedAudio.get())
+            if (publishedNotice == mode) return@launch
+            try {
+                notificationManager.notify(NOTIFICATION_ID, buildNotification(mode))
+                publishedNotice = mode
+            } catch (failure: RuntimeException) {
+                android.util.Log.w("Vanta", "Could not refresh recording notification", failure)
+            }
         }
     }
 

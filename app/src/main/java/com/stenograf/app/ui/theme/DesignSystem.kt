@@ -50,16 +50,16 @@ object Motion {
     val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
     val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-    private val ScreenEasing = CubicBezierEasing(0.18f, 0.9f, 0.25f, 1f)
+    private val ScreenEasing = CubicBezierEasing(0.22f, 0.52f, 0.18f, 1f)
 
     fun <T> fastTween() = tween<T>(durationMillis = 150, easing = StandardEasing)
     fun <T> mediumTween() = tween<T>(durationMillis = 240, easing = StandardEasing)
-    fun <T> screenTween() = tween<T>(durationMillis = 280, easing = ScreenEasing)
-    fun <T> exitTween() = tween<T>(durationMillis = 190, easing = EmphasizedAccelerate)
+    fun <T> screenTween() = tween<T>(durationMillis = 320, easing = ScreenEasing)
+    fun <T> exitTween() = tween<T>(durationMillis = 210, easing = StandardEasing)
 
     fun tabSpring() = spring<Float>(
-        dampingRatio = 0.88f,
-        stiffness = 420f
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 360f
     )
 
     fun <T> snappySpring() = spring<T>(
@@ -101,7 +101,7 @@ private class PressScaleNode(
     var pressedScale: Float
 ) : Modifier.Node(), PointerInputModifierNode, LayoutModifierNode {
 
-    private val scale = Animatable(1f)
+    private var scale = Animatable(1f)
     private var animJob: Job? = null
     private var isPressed = false
 
@@ -114,7 +114,7 @@ private class PressScaleNode(
                 animationSpec = if (target < 1f) {
                     spring(dampingRatio = 0.92f, stiffness = 750f)
                 } else {
-                    spring(dampingRatio = 0.76f, stiffness = 480f)
+                    spring(dampingRatio = 0.9f, stiffness = 510f)
                 }
             )
         }
@@ -160,6 +160,13 @@ private class PressScaleNode(
             isPressed = false
             animateTo(1f)
         }
+    }
+
+    override fun onReset() {
+        // A recycled LazyColumn item may have left the viewport mid-press.
+        animJob?.cancel()
+        isPressed = false
+        scale = Animatable(1f)
     }
 
     override fun onDetach() {

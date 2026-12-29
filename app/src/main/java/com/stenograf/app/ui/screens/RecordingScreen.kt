@@ -3,6 +3,7 @@ package com.stenograf.app.ui.screens
 import android.app.Activity
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -256,8 +257,17 @@ internal fun RecordingScreen(
     val draftWords = remember(state.pendingSpeakerWords, state.openWords) {
         state.pendingSpeakerWords + state.openWords
     }
-    val bookmarkCount = remember(state.committedParagraphs) {
+    val bookmarkCount = state.pendingCloudMarks + remember(state.committedParagraphs) {
         state.committedParagraphs.count { it.isBookmark }
+    }
+    val canControl = state.isActive && !state.isFinishing
+    val suspended = state.isPaused || state.waitingForMic
+    val liveLabel = when {
+        state.isFinishing -> s.notifSaving
+        state.isPaused -> s.recordingPaused
+        state.waitingForMic -> if (russian) "Нет звука" else "Waiting for audio"
+        !state.isActive -> if (state.asrError != null) s.micAccessFailed else s.preparingModel
+        else -> s.activeRecordingBanner
     }
     val compactHeight = LocalConfiguration.current.screenHeightDp < 520
     val narrow = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 360
@@ -319,11 +329,11 @@ internal fun RecordingScreen(
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 46.dp)
+                                        .heightIn(min = 48.dp)
                                         .pressScale(pressedScale = 0.97f)
                                         .clip(RoundedCornerShape(Radius.md))
                                         .background(colors.surfaceHighlight.copy(alpha = 0.55f))
-                                        .clickable(enabled = !state.isGroqEngine && !state.isFinishing) {
+                                        .clickable(enabled = !state.isGroqEngine && canControl) {
                                             haptics.tick()
                                             showLangSheet = true
                                         }
@@ -363,7 +373,7 @@ internal fun RecordingScreen(
                             // Split Bookmark control: 1-tap instant bookmark + quick edit note icon
                             Row(
                                 modifier = Modifier
-                                    .heightIn(min = 46.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(Radius.md))
                                     .background(colors.surfaceHighlight.copy(alpha = 0.55f)),
                                 verticalAlignment = Alignment.CenterVertically
@@ -372,6 +382,7 @@ internal fun RecordingScreen(
                                     modifier = Modifier
                                         .pressScale(pressedScale = 0.95f)
                                         .combinedClickable(
+                                            enabled = canControl,
                                             onClick = {
                                                 haptics.tick()
                                                 onAddBookmark(null)
@@ -382,7 +393,7 @@ internal fun RecordingScreen(
                                                 showBookmarkDialog = true
                                             }
                                         )
-                                        .heightIn(min = 46.dp)
+                                        .heightIn(min = 48.dp)
                                         .padding(horizontal = Spacing.md),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -410,13 +421,13 @@ internal fun RecordingScreen(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .pressScale(pressedScale = 0.9f)
-                                        .clickable {
+                                        .pressScale(enabled = canControl, pressedScale = 0.94f)
+                                        .clickable(enabled = canControl) {
                                             haptics.tick()
                                             bookmarkNote = ""
                                             showBookmarkDialog = true
                                         }
-                                        .size(46.dp),
+                                        .size(48.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -429,7 +440,12 @@ internal fun RecordingScreen(
                             }
                         }
 
-                        // Ergonomic transport bar: wider Pause/Resume + distinct Stop & Save
+                        val transportBg by animateColorAsState(
+                            if (state.isPaused) colors.accent else colors.surfaceHighlight,
+                            Motion.mediumTween(), label = "transportBackground")
+                        val transportFg by animateColorAsState(
+                            if (state.isPaused) colors.onAccent else colors.textPrimary,
+                            Motion.mediumTween(), label = "transportForeground")
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
@@ -440,11 +456,11 @@ internal fun RecordingScreen(
                                     haptics.click()
                                     if (state.isPaused) onResume() else onPause()
                                 },
-                                enabled = !state.isFinishing,
+                                enabled = canControl,
                                 shape = RoundedCornerShape(Radius.md),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (state.isPaused) colors.accent else colors.surfaceHighlight,
-                                    contentColor = if (state.isPaused) colors.onAccent else colors.textPrimary,
+                                    containerColor = transportBg,
+                                    contentColor = transportFg,
                                     disabledContainerColor = colors.surfaceRecessed,
                                     disabledContentColor = colors.textMuted
                                 ),
@@ -452,13 +468,13 @@ internal fun RecordingScreen(
                                 modifier = Modifier
                                     .weight(1.05f)
                                     .heightIn(min = 54.dp)
-                                    .pressScale(enabled = !state.isFinishing, pressedScale = 0.97f)
+                                    .pressScale(enabled = canControl, pressedScale = 0.97f)
                             ) {
                                 AnimatedContent(
                                     targetState = state.isPaused,
                                     transitionSpec = {
-                                        (fadeIn(Motion.fastTween()) + scaleIn(Motion.tactileSpring(), initialScale = 0.88f)) togetherWith
-                                            (fadeOut(Motion.fastTween()) + scaleOut(Motion.fastTween(), targetScale = 0.88f))
+                                        (fadeIn(Motion.fastTween()) + scaleIn(Motion.tactileSpring(), initialScale = 0.96f)) togetherWith
+                                            (fadeOut(Motion.fastTween()) + scaleOut(Motion.fastTween(), targetScale = 0.96f))
                                     },
                                     label = "pause_resume_content"
                                 ) { paused ->
@@ -487,7 +503,7 @@ internal fun RecordingScreen(
                                     haptics.confirm()
                                     onStop()
                                 },
-                                enabled = !state.isFinishing,
+                                enabled = (canControl || state.isStarting) && !state.isFinishing,
                                 shape = RoundedCornerShape(Radius.md),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = colors.liveRed,
@@ -499,7 +515,7 @@ internal fun RecordingScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 54.dp)
-                                    .pressScale(enabled = !state.isFinishing, pressedScale = 0.97f)
+                                    .pressScale(enabled = (canControl || state.isStarting) && !state.isFinishing, pressedScale = 0.97f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Stop,
@@ -508,7 +524,7 @@ internal fun RecordingScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = s.stopButton,
+                                    text = if (state.isFinishing) s.notifSaving else s.stopButton,
                                     style = (if (narrow) VantaType.bodySmall else VantaType.rowLabel).copy(fontWeight = FontWeight.SemiBold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -535,6 +551,7 @@ internal fun RecordingScreen(
                             horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
                         ) {
                             VantaIconButton(
+                                enabled = canControl,
                                 icon = if (state.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                                 contentDescription = if (state.isPaused) s.resumeButton else s.pauseButton,
                                 tint = if (state.isPaused) colors.accent else colors.textPrimary,
@@ -546,6 +563,7 @@ internal fun RecordingScreen(
                                 }
                             )
                             VantaIconButton(
+                                enabled = canControl,
                                 icon = Icons.Rounded.BookmarkAdd,
                                 contentDescription = s.bookmarkButton,
                                 tint = colors.warning,
@@ -604,7 +622,7 @@ internal fun RecordingScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                     ) {
-                        AnimatedRecordingDot(isPaused = state.isPaused)
+                        AnimatedRecordingDot(isPaused = suspended || !canControl)
                         Text(
                             text = AsrTextFormatter.formatDurationMs(state.durationMs),
                             color = colors.textPrimary,
@@ -744,15 +762,18 @@ internal fun RecordingScreen(
                         }
 
                         val clock = AsrTextFormatter.formatDurationMs(state.durationMs)
-                        val statusColor = when {
-                            state.isFinishing -> colors.textSecondary
-                            state.isPaused -> colors.warning
-                            else -> colors.liveRed
-                        }
+                        val statusColor by animateColorAsState(
+                            when {
+                                !canControl -> colors.textSecondary
+                                suspended -> colors.warning
+                                else -> colors.liveRed
+                            }, Motion.mediumTween(), label = "recordingState"
+                        )
                         Column(
                             modifier = Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(Radius.lg))
                                 .background(colors.surface)
+                                .border(0.75.dp, colors.border, RoundedCornerShape(Radius.lg))
                                 .padding(horizontal = Spacing.lg, vertical = if (compactHeight) 6.dp else 14.dp),
                             verticalArrangement = Arrangement.spacedBy(if (compactHeight) 2.dp else Spacing.sm)
                         ) {
@@ -773,21 +794,27 @@ internal fun RecordingScreen(
                                     },
                                     maxLines = 1
                                 )
-                                Spacer(Modifier.weight(1f))
-                                if (!state.isFinishing) AnimatedRecordingDot(isPaused = state.isPaused)
-                                Text(
-                                    text = when {
-                                        state.isFinishing -> s.notifSaving
-                                        state.isPaused -> s.recordingPaused
-                                        else -> s.activeRecordingBanner
-                                    },
-                                    color = statusColor, style = VantaType.sectionLabel,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                                )
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(Radius.md))
+                                            .background(statusColor.copy(alpha = 0.10f))
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (canControl && !narrow) AnimatedRecordingDot(isPaused = suspended)
+                                        Text(
+                                            text = liveLabel, color = statusColor,
+                                            style = if (narrow) VantaType.monoBadge else VantaType.sectionLabel,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                             LiveWaveformView(
                                 waveform = waveform, isActive = state.isActive,
-                                isPaused = state.isPaused || state.isFinishing,
+                                isPaused = suspended || state.isFinishing,
                                 modifier = Modifier.height(if (compactHeight) 26.dp else 60.dp)
                             )
                         }
@@ -940,14 +967,17 @@ internal fun RecordingScreen(
                                     )
                                     VantaTonalButton(label = s.back, onClick = onBack)
                                 } else {
-                                    if (isLoading) {
+                                    if (suspended || state.isFinishing) {
+                                        Text(text = if (state.isPaused) s.pausedPrompt else liveLabel,
+                                            color = colors.textSecondary, style = VantaType.body)
+                                    } else if (isLoading) {
                                         VantaLinearProgressTrack(progress = null, modifier = Modifier.width(120.dp))
                                     } else {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                                         ) {
-                                            AnimatedRecordingDot(isPaused = state.isPaused)
+                                            AnimatedRecordingDot(isPaused = suspended || !canControl)
                                             Text(
                                                 text = if (state.isPaused) s.pausedPrompt else extra.listeningPrompt,
                                                 color = if (state.isPaused) colors.warning else colors.accent,
@@ -955,7 +985,7 @@ internal fun RecordingScreen(
                                             )
                                         }
                                     }
-                                    Text(
+                                    if (!suspended && !state.isFinishing) Text(
                                         text = when {
                                             isLoading -> s.loadingModelProgress
                                             state.isPaused -> s.pausedPrompt
@@ -1098,13 +1128,13 @@ internal fun RecordingScreen(
                                             .background(accentBarColor)
                                     )
                                     Text(
-                                        text = if (state.isPaused) s.recordingPaused else (if (russian) "В эфире" else "Live"),
+                                        text = if (suspended || !canControl) liveLabel else (if (russian) "В эфире" else "Live"),
                                         color = accentBarColor,
                                         style = VantaType.monoBadge
                                     )
                                 }
                                 Text(
-                                    text = if (state.isPaused || state.isFinishing) revealed else buildAnnotatedString {
+                                    text = if (suspended || state.isFinishing) revealed else buildAnnotatedString {
                                         append(revealed)
                                         appendInlineContent("live_cursor", alternateText = "​")
                                     },

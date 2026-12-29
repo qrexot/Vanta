@@ -6,26 +6,28 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val rebuildNative = providers.gradleProperty("rebuildNative").orNull == "true"
+
 android {
     namespace = "com.stenograf.app"
     compileSdk = 35
-    ndkVersion = "27.2.12479018"
+    if (rebuildNative) ndkVersion = "27.2.12479018"
 
     defaultConfig {
         // Use -PvantaParallel=true to install beside builds with a different signing key.
         val parallel = providers.gradleProperty("vantaParallel").orNull == "true"
         applicationId = if (parallel) "com.stenograf.app.parallel" else "com.stenograf.app"
-        manifestPlaceholders["launcherName"] = if (parallel) "Vanta 1.3.13" else "@string/app_name"
+        manifestPlaceholders["launcherName"] = if (parallel) "Vanta 1.3.14" else "@string/app_name"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.3.13"
+        versionCode = 19
+        versionName = "1.3.14"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
 
-        externalNativeBuild {
+        if (rebuildNative) externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-O3", "-Wall")
                 arguments += "-DONNX_HEADERS=${layout.buildDirectory.dir("generated/onnxruntime/headers").get().asFile.invariantSeparatorsPath}"
@@ -45,8 +47,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -72,7 +74,8 @@ android {
         buildConfig = true
     }
 
-    externalNativeBuild {
+    if (rebuildNative) sourceSets.getByName("main").jniLibs.setSrcDirs(emptyList<String>())
+    if (rebuildNative) externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"

@@ -20,6 +20,7 @@ import com.stenograf.app.audio.playableM4aDurationMs
 import kotlinx.coroutines.CancellationException
 import com.stenograf.app.audio.WavHelper
 import com.stenograf.app.service.preserveTranscriptAnnotations
+import com.stenograf.app.service.orderWithBookmarks
 import com.stenograf.app.data.db.RecordingBookmarkCount
 import com.stenograf.app.data.db.StenografDatabase
 import com.stenograf.app.data.model.AudioFormat
@@ -877,8 +878,16 @@ class RecordingRepository(
         finish: (RecordingEntity) -> RecordingEntity
     ): Boolean = database.withTransaction {
         val current = dao.getRecording(recordingId) ?: return@withTransaction false
-        if (bookmarks.isNotEmpty()) dao.insertParagraphs(bookmarks)
-        val paragraphs = dao.getParagraphs(recordingId)
+        val existing = dao.getParagraphs(recordingId)
+        val paragraphs = if (bookmarks.isEmpty()) existing else {
+            val ordered = orderWithBookmarks(existing, bookmarks)
+            val prior = existing.associate { it.id to it.orderIndex }
+            for (row in ordered) {
+                if (row.id != 0L && prior[row.id] != row.orderIndex) dao.updateParagraph(row)
+            }
+            dao.insertParagraphs(ordered.filter { it.id == 0L })
+            ordered
+        }
         val (count, preview) = summarizeTranscript(paragraphs)
         dao.updateRecording(
             finish(current).copy(

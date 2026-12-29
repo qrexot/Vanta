@@ -1,7 +1,13 @@
 package com.stenograf.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -42,7 +48,7 @@ import com.stenograf.app.ui.theme.Motion
 import com.stenograf.app.ui.theme.rememberVantaHaptics
 import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collectLatest
+
 
 @Immutable
 data class BookmarkMarker(val sec: Float)
@@ -56,6 +62,7 @@ private fun PointerInputScope.scrubberFractionAt(x: Float): Float {
 }
 
 private class WaveformBuffer {
+    var revision by mutableIntStateOf(0)
     var count: Int = 0
     var start: FloatArray = FloatArray(0)
     var end: FloatArray = FloatArray(0)
@@ -79,6 +86,7 @@ private class WaveformBuffer {
             }
         }
         count = n
+        revision++
         if (zeroOut) {
             for (i in 0 until n) end[i] = 0f
         } else {
@@ -100,30 +108,43 @@ internal fun LiveWaveformView(
 ) {
     val colors = LocalStenografColors.current
     val buffer = remember { WaveformBuffer() }
-    val progress = remember { Animatable(1f) }
-    val activeState = rememberUpdatedState(isActive)
-    val pausedState = rememberUpdatedState(isPaused)
-
-    LaunchedEffect(waveform) {
-        waveform.collectLatest { amplitudes ->
-            val zeroOut = !activeState.value || pausedState.value
-            buffer.updateTarget(amplitudes, zeroOut, progress.value)
-            progress.snapTo(0f)
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = if (zeroOut) 180 else 64,
-                    easing = LinearEasing
-                )
-            )
-        }
-    }
-
-    LaunchedEffect(isActive, isPaused) {
-        if ((!isActive || isPaused) && buffer.count > 0) {
-            buffer.updateTarget(List(buffer.count) { 0f }, zeroOut = true, currentProgress = progress.value)
-            progress.snapTo(0f)
-            progress.animateTo(1f, tween(180, easing = Motion.StandardEasing))
+    var progress by remember { mutableFloatStateOf(1f) }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(waveform, isActive, isPaused, owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (!isActive || isPaused) {
+                buffer.updateTarget(List(buffer.count.coerceAtLeast(72)) { 0f }, true, progress)
+                progress = 0f
+                animate(0f, 1f, animationSpec = tween(180, easing = Motion.StandardEasing)) { value, _ ->
+                    progress = value
+                }
+                return@repeatOnLifecycle
+            }
+            // Consume only the newest sample per frame. One frame clock replaces
+            // cancelling and restarting a separate animation for each audio packet.
+            val samples = Channel<List<Float>>(Channel.CONFLATED)
+            launch { waveform.collect { samples.trySend(it) } }
+            while (true) {
+                val next = samples.receive()
+                var since = withFrameNanos { frame ->
+                    buffer.updateTarget(samples.tryReceive().getOrNull() ?: next, false, progress)
+                    progress = 0f
+                    frame
+                }
+                while (progress < 1f) {
+                    withFrameNanos { frame ->
+                        val phase = ((frame - since) / 54_000_000f).coerceIn(0f, 1f)
+                        val target = samples.tryReceive().getOrNull()
+                        if (target == null) {
+                            progress = phase
+                        } else {
+                            buffer.updateTarget(target, false, phase)
+                            since = frame
+                            progress = 0f
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -137,7 +158,9 @@ internal fun LiveWaveformView(
         label = "waveform_color"
     )
     Canvas(modifier = modifier.fillMaxWidth().heightIn(min = 26.dp)) {
-        val p = progress.value
+        // Under load several consecutive frames may all have progress zero.
+        buffer.revision
+        val p = progress
         val count = buffer.count
         val marks = (size.width / 6.dp.toPx()).toInt().coerceAtLeast(1)
         val centerY = (size.height - 8.dp.toPx()) / 2f

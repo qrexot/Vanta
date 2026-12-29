@@ -190,6 +190,7 @@ fun LibraryScreen(
     var showBatchMoveSheet by remember { mutableStateOf(false) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
     val selectionMode = selectedIds.isNotEmpty()
+    val suspended = liveState.isPaused || liveState.waitingForMic
 
     LaunchedEffect(selectionMode) { onSelectionModeChange(selectionMode) }
     DisposableEffect(Unit) { onDispose { onSelectionModeChange(false) } }
@@ -455,8 +456,8 @@ fun LibraryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (liveState.isPaused) colors.warningSoft else colors.accentSoft)
-                            .clickable {
+                            .background(if (suspended) colors.warningSoft else colors.accentSoft)
+                            .clickable(enabled = liveState.isActive && !liveState.isFinishing) {
                                 haptics.click()
                                 onStartRecording()
                             }
@@ -464,9 +465,14 @@ fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                     ) {
-                        AnimatedRecordingDot(isPaused = liveState.isPaused)
+                        if (!liveState.isFinishing) AnimatedRecordingDot(isPaused = suspended)
                         Text(
-                            text = if (liveState.isPaused) s.recordingPaused else s.activeRecordingBanner,
+                            text = when {
+                                liveState.isFinishing -> s.notifSaving
+                                liveState.isPaused -> s.recordingPaused
+                                liveState.waitingForMic -> liveState.statusNotice ?: s.micAccessFailed
+                                else -> s.activeRecordingBanner
+                            },
                             color = colors.textPrimary,
                             style = VantaType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
@@ -475,7 +481,7 @@ fun LibraryScreen(
                         )
                         Text(
                             text = AsrTextFormatter.formatDurationMs(liveState.durationMs),
-                            color = if (liveState.isPaused) colors.warning else colors.accent,
+                            color = if (suspended) colors.warning else colors.accent,
                             style = VantaType.monoMetric
                         )
                     }
@@ -773,7 +779,7 @@ fun LibraryScreen(
             ) {
                 val fabColor by animateColorAsState(
                     targetValue = when {
-                        liveState.isPaused -> colors.warning
+                        suspended -> colors.warning
                         liveState.isActive -> colors.liveRed
                         else -> colors.accent
                     },
@@ -788,7 +794,7 @@ fun LibraryScreen(
                     shape = CircleShape,
                     containerColor = fabColor,
                     contentColor = when {
-                        liveState.isPaused -> colors.onWarning
+                        suspended -> colors.onWarning
                         liveState.isActive -> colors.onDestructive
                         else -> colors.onAccent
                     },
