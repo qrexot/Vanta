@@ -69,16 +69,13 @@ object WavHelper {
         if (!file.exists()) return 0L
         val len = file.length()
         if (len < HEADER_SIZE) return 0L
-        val dataBytes = len - HEADER_SIZE
+        require(channels > 0)
+        val stride = channels * 2L
+        val dataBytes = (len - HEADER_SIZE) / stride * stride
+        // The recorder uses a fixed header. Rebuild every field, including a torn fmt/data chunk.
         RandomAccessFile(file, "rw").use { raf ->
-            val magic = ByteArray(4)
-            raf.readFully(magic)
-            if (!magic.contentEquals("RIFF".toByteArray(Charsets.US_ASCII))) {
-                raf.seek(0)
-                raf.write(createHeader(defaultSampleRate, channels, 16, dataBytes))
-            } else {
-                updateHeaderSizes(file, dataBytes)
-            }
+            if (len != HEADER_SIZE + dataBytes) raf.setLength(HEADER_SIZE + dataBytes)
+            raf.write(createHeader(defaultSampleRate, channels, 16, dataBytes))
         }
         return dataBytes
     }

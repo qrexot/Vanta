@@ -770,9 +770,13 @@ private fun StenografRoot(
             onCancelImport = {
                 importJob?.cancel()
             },
-            onOpenRecording = { id -> navController.navigate("detail/$id") },
+            onOpenRecording = { id ->
+                if (id == RecordingForegroundService.uiState.value.recordingId) openRecording(requestStart = false)
+                else navController.navigate("detail/$id")
+            },
             onOpenRecordingAt = { id, seekMs, query ->
-                navController.navigate("detail/$id?seekMs=$seekMs&query=${Uri.encode(query)}")
+                if (id == RecordingForegroundService.uiState.value.recordingId) openRecording(requestStart = false)
+                else navController.navigate("detail/$id?seekMs=$seekMs&query=${Uri.encode(query)}")
             },
             transcriptSearchHits = transcriptSearchHits,
             isSearchingTranscripts = isSearchingTranscripts,
