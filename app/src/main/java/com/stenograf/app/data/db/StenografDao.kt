@@ -81,8 +81,12 @@ interface StenografDao {
     @Query("SELECT * FROM recordings WHERE id = :id")
     suspend fun getRecording(id: Long): RecordingEntity?
 
-    @Query("SELECT * FROM recordings WHERE status IN ('RECORDING', 'PAUSED')")
-    suspend fun getUnfinishedRecordings(): List<RecordingEntity>
+    @Query("""
+        SELECT * FROM recordings WHERE status IN ('RECORDING', 'PAUSED')
+        OR (status IN ('INTERRUPTED', 'COMPLETED') AND asrSpoolPath LIKE '%.asr16k.pcm'
+            AND audioPath != asrSpoolPath AND (status = 'INTERRUPTED' OR audioFormat = 'M4A_48K'))
+    """)
+    suspend fun getRecoverableRecordings(): List<RecordingEntity>
 
     @Insert
     suspend fun insertRecording(recording: RecordingEntity): Long

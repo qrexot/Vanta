@@ -12,11 +12,14 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.stenograf.app"
+        // Use -PvantaParallel=true to install beside builds with a different signing key.
+        val parallel = providers.gradleProperty("vantaParallel").orNull == "true"
+        applicationId = if (parallel) "com.stenograf.app.parallel" else "com.stenograf.app"
+        manifestPlaceholders["launcherName"] = if (parallel) "Vanta 1.3.12" else "@string/app_name"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.3.11"
+        versionCode = 17
+        versionName = "1.3.12"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -30,6 +33,16 @@ android {
         }
     }
 
+    val signingStore = providers.environmentVariable("VANTA_STORE").orNull
+    if (!signingStore.isNullOrBlank()) {
+        signingConfigs.create("vanta") {
+            storeFile = file(signingStore)
+            storePassword = providers.environmentVariable("VANTA_PASS").get()
+            keyAlias = "vanta"
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -38,7 +51,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("vanta") ?: signingConfigs.getByName("debug")
         }
         debug {
             isMinifyEnabled = false

@@ -15,6 +15,9 @@ import com.stenograf.app.asr.SpeechGap
 import com.stenograf.app.asr.planGapInsertion
 import com.stenograf.app.asr.VoiceprintMath
 import com.stenograf.app.audio.AudioDecoder
+import com.stenograf.app.audio.CaptureRecovery
+import com.stenograf.app.audio.playableM4aDurationMs
+import kotlinx.coroutines.CancellationException
 import com.stenograf.app.audio.WavHelper
 import com.stenograf.app.service.preserveTranscriptAnnotations
 import com.stenograf.app.data.db.RecordingBookmarkCount
@@ -1090,7 +1093,11 @@ class RecordingRepository(
         check(current.statusEnum != RecordingStatus.RECORDING && current.statusEnum != RecordingStatus.PAUSED)
         dao.deleteRecordingById(current.id)
         if (current.asrSpoolPath.isNotBlank()) safeDeleteSpool(File(current.asrSpoolPath), File(current.audioPath))
-        if (current.audioPath.isNotBlank()) File(current.audioPath).delete()
+        if (current.audioPath.isNotBlank()) {
+            val audio = File(current.audioPath)
+            preservedOriginal(audio)?.delete()
+            audio.delete()
+        }
         Unit
     }
 
@@ -1102,50 +1109,71 @@ class RecordingRepository(
         Unit
     }
 
-    /** Repairs files and checkpoints left behind when capture was interrupted. */
+    private fun preservedOriginal(audio: File): File? {
+        if (audio.parentFile != recordingsDir || !audio.name.startsWith("rec_") ||
+            !audio.name.endsWith(".recovered.wav")
+        ) return null
+        return File(recordingsDir, audio.name.removeSuffix(".recovered.wav"))
+    }
+
+    /** A single damaged recording must not prevent recovery of the rest of the library. */
     suspend fun recoverUnfinishedRecordings(): List<RecordingEntity> = withContext(Dispatchers.IO) {
-        val unfinished = dao.getUnfinishedRecordings()
         val recovered = mutableListOf<RecordingEntity>()
-        for (rec in unfinished) {
-            val audioFile = File(rec.audioPath)
-            val spoolFile = File(rec.asrSpoolPath)
-            val spoolBytes = if (rec.asrSpoolPath != rec.audioPath && spoolFile.isFile) spoolFile.length() and -2L else 0L
-            var durationMs = rec.durationMs
-            if (audioFile.exists() && rec.audioFormatEnum != AudioFormat.M4A_48K) {
-                val sampleRate = WavHelper.monoPcm16SampleRate(audioFile)
-                    ?: if (rec.audioFormatEnum == AudioFormat.WAV_48K) 48_000 else 16_000
-                val dataBytes = WavHelper.repairHeaderFromFileLength(audioFile, sampleRate, 1)
-                if (dataBytes > 0) {
-                    durationMs = (dataBytes * 1000L) / (sampleRate * 2L)
+        for (rec in dao.getRecoverableRecordings()) {
+            try {
+                val original = File(rec.audioPath)
+                val spool = File(rec.asrSpoolPath)
+                val wasActive = rec.statusEnum == RecordingStatus.RECORDING || rec.statusEnum == RecordingStatus.PAUSED
+                val spoolBytes = CaptureRecovery.backupBytes(original, spool)
+                if (!wasActive && spoolBytes == 0L) continue
+                val output = CaptureRecovery.resolve(original, rec.audioFormatEnum, spool, ::playableM4aDurationMs)
+                if (output == null) {
+                    // Never remove a non-empty container or a transcript merely because a decoder failed.
+                    if (wasActive && rec.durationMs == 0L && spoolBytes == 0L &&
+                        original.length() <= (if (rec.audioFormatEnum == AudioFormat.M4A_48K) 0L else WavHelper.HEADER_SIZE.toLong()) &&
+                        dao.getParagraphs(rec.id).isEmpty()
+                    ) {
+                        discardEmptyCapture(rec)
+                    } else if (wasActive) {
+                        dao.updateRecording(rec.copy(status = RecordingStatus.INTERRUPTED.name))
+                    }
+                    continue
+                }
+                if (!wasActive && !output.fromBackup) continue
+                val total = if (output.fromBackup) spoolBytes else maxOf(spoolBytes, output.durationMs * 32L)
+                val processed = rec.processedAsrBytes.coerceIn(0L, total)
+                val saved = database.withTransaction {
+                    val latest = dao.getRecording(rec.id) ?: return@withTransaction null
+                    if (latest.audioPath != rec.audioPath || latest.status != rec.status) return@withTransaction null
+                    val paragraphs = dao.getParagraphs(rec.id)
+                    val (count, preview) = summarizeTranscript(paragraphs)
+                    latest.copy(
+                        status = RecordingStatus.INTERRUPTED.name,
+                        audioPath = output.file.absolutePath,
+                        audioFormat = output.format.name,
+                        durationMs = output.durationMs,
+                        fileSizeBytes = output.file.length(),
+                        totalAsrBytes = total,
+                        processedAsrBytes = processed,
+                        asrSpoolPath = when {
+                            output.fromBackup || spoolBytes == 0L -> output.file.absolutePath
+                            else -> rec.asrSpoolPath
+                        },
+                        hasTranscript = paragraphs.any { it.text.isNotBlank() },
+                        wordCount = count, previewText = preview,
+                        updatedAtMs = System.currentTimeMillis()
+                    ).also { dao.updateRecording(it) }
+                } ?: continue
+                if (output.fromBackup) safeDeleteSpool(spool, output.file)
+                recovered.add(saved)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                android.util.Log.w("Vanta", "Recording recovery deferred for id=" + rec.id, failure)
+                if (rec.statusEnum == RecordingStatus.RECORDING || rec.statusEnum == RecordingStatus.PAUSED) {
+                    dao.updateRecording(rec.copy(status = RecordingStatus.INTERRUPTED.name))
                 }
             }
-            durationMs = maxOf(durationMs, spoolBytes / 32L)
-
-            val audioBytes = if (audioFile.isFile) audioFile.length() else 0L
-            val hasAudio = if (rec.audioFormatEnum == AudioFormat.M4A_48K) {
-                audioBytes > 0L
-            } else audioBytes > WavHelper.HEADER_SIZE
-            if (!hasAudio && spoolBytes == 0L) {
-                discardEmptyCapture(rec)
-                continue
-            }
-            val totalAsrBytes = maxOf(spoolBytes, rec.totalAsrBytes, durationMs * 32L)
-            val paragraphs = dao.getParagraphs(rec.id)
-            val (wordCount, preview) = summarizeTranscript(paragraphs)
-            val fixed = rec.copy(
-                status = RecordingStatus.INTERRUPTED.name,
-                durationMs = durationMs,
-                fileSizeBytes = audioBytes,
-                totalAsrBytes = totalAsrBytes,
-                processedAsrBytes = rec.processedAsrBytes.coerceIn(0L, totalAsrBytes),
-                asrSpoolPath = if (spoolBytes > 0L || !hasAudio) rec.asrSpoolPath else rec.audioPath,
-                hasTranscript = paragraphs.any { it.text.isNotBlank() },
-                wordCount = wordCount,
-                previewText = preview,
-                updatedAtMs = System.currentTimeMillis()
-            )
-            dao.updateRecording(fixed)
-            recovered.add(fixed)
         }
         recovered
     }
@@ -1160,14 +1188,19 @@ class RecordingRepository(
         val allRecs = dao.getAllRecordingsList()
         val knownPaths = mutableSetOf<String>()
         for (r in allRecs) {
-            if (r.audioPath.isNotBlank()) knownPaths += File(r.audioPath).absolutePath
+            if (r.audioPath.isNotBlank()) {
+                knownPaths += File(r.audioPath).absolutePath
+                preservedOriginal(File(r.audioPath))?.let { knownPaths += it.absolutePath }
+            }
             if (r.asrSpoolPath.isNotBlank()) {
                 val spoolFile = File(r.asrSpoolPath)
                 val isCompleted = r.statusEnum == RecordingStatus.COMPLETED
                 val fullyProcessed = r.totalAsrBytes > 0L && !r.hasUnprocessedAudio
                 val audio = File(r.audioPath)
                 if (isCompleted && fullyProcessed && spoolFile.isFile && audio.isFile &&
-                    audio.length() > WavHelper.HEADER_SIZE && r.asrSpoolPath != r.audioPath
+                    audio.length() > WavHelper.HEADER_SIZE && r.asrSpoolPath != r.audioPath &&
+                    (r.audioFormatEnum != AudioFormat.M4A_48K ||
+                        (playableM4aDurationMs(audio) ?: -1L).let { it > 0L && it + 250L >= spoolFile.length() / 32L })
                 ) {
                     safeDeleteSpool(spoolFile, audio)
                     dao.updateRecording(r.copy(asrSpoolPath = ""))

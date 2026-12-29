@@ -9,10 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioFormat as AndroidAudioFormat
-import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Binder
@@ -41,6 +38,8 @@ import com.stenograf.app.asr.TranscriptReviewModel
 import com.stenograf.app.asr.TinyAsrNative
 import com.stenograf.app.asr.TranscriptWord
 import com.stenograf.app.asr.mergeDetectedLanguages
+import com.stenograf.app.audio.CaptureRecovery
+import com.stenograf.app.audio.playableM4aDurationMs
 import com.stenograf.app.audio.M4aAudioWriter
 import com.stenograf.app.audio.NeuralSpeechEnhancer
 import com.stenograf.app.audio.AlignedCaptureFilter
@@ -132,19 +131,13 @@ class RecordingForegroundService : Service() {
 
     private lateinit var app: StenografApp
     private lateinit var notificationManager: NotificationManager
-    private lateinit var audioManager: AudioManager
     private var wakeLock: PowerManager.WakeLock? = null
-    private val audioFocusLock = Any()
-    @Volatile
-    private var focusRequest: AudioFocusRequest? = null
-
     private val sessionStarting = AtomicBoolean(false)
     private val destroyed = AtomicBoolean(false)
     @Volatile
     private var destroyedSnapshot: LiveRecordingUiState? = null
     private val isRecordingFlag = AtomicBoolean(false)
     private val isPausedFlag = AtomicBoolean(false)
-    private val pausedByAudioFocus = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
 
     private val spoolLock = Object()
@@ -153,6 +146,7 @@ class RecordingForegroundService : Service() {
     private val captureClosedFlag = AtomicBoolean(false)
     private val originalCaptureFailed = AtomicBoolean(false)
     private val capturedAudio = AtomicBoolean(false)
+    private val captureDurationMs = AtomicLong(0L)
     private val spoolCaptureFailed = AtomicBoolean(false)
     private val asrCommitLock = Mutex()
     private val asrWritableRecordingId = AtomicLong(0L)
@@ -211,13 +205,17 @@ class RecordingForegroundService : Service() {
         super.onCreate()
         app = application as StenografApp
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         createNotificationChannel()
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // A stale notification action after process death must not start an idle background service.
+        if (intent?.action != ACTION_START && !sessionStarting.get() && !isRecordingFlag.get()) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_START -> {
                 if (!isRecordingFlag.get() && sessionStarting.compareAndSet(false, true)) {
@@ -247,7 +245,7 @@ class RecordingForegroundService : Service() {
                     }
                 }
             }
-            ACTION_PAUSE -> pauseRecording(byAudioFocus = false, notice = null)
+            ACTION_PAUSE -> pauseRecording()
             ACTION_RESUME -> resumeRecording()
             ACTION_BOOKMARK -> addBookmark()
             ACTION_STOP -> stopRecording()
@@ -279,7 +277,8 @@ class RecordingForegroundService : Service() {
         app.recordingRecovery.join()
         val settings = app.preferences.settingsFlow.first()
         if (stopRequested.get()) {
-            _uiState.value = LiveRecordingUiState(asrError = strings.audioFileNotFound)
+            _uiState.value = LiveRecordingUiState()
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
@@ -308,6 +307,13 @@ class RecordingForegroundService : Service() {
             folderId = folderId
         )
 
+        if (stopRequested.get() || destroyed.get()) {
+            app.repository.discardEmptyCapture(rec)
+            _uiState.value = LiveRecordingUiState()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         currentRecording = rec
         totalSpoolBytes.set(0L)
         processedSpoolBytes.set(0L)
@@ -315,9 +321,9 @@ class RecordingForegroundService : Service() {
         captureClosedFlag.set(false)
         originalCaptureFailed.set(false)
         capturedAudio.set(false)
+        captureDurationMs.set(0L)
         spoolCaptureFailed.set(false)
         isPausedFlag.set(false)
-        pausedByAudioFocus.set(false)
         isRecordingFlag.set(true)
         requestedPresetSwitch.set(null)
         observedLiveLang.set(null)
@@ -353,7 +359,6 @@ class RecordingForegroundService : Service() {
         )
 
         runCatching { acquireWakeLock() }
-        runCatching { requestAudioFocus() }
         if (!stopRequested.get()) runCatching { updateNotification(strings.notifRecordingActive, isPaused = false) }
 
         val captureFinished = CompletableDeferred<Unit>()
@@ -466,14 +471,14 @@ class RecordingForegroundService : Service() {
             stopRecording()
             return
         }
-        var record: AudioRecord = initialRecord
+        var record: AudioRecord? = initialRecord
 
         val audioFile = File(rec.audioPath)
         val spoolFile = File(rec.asrSpoolPath)
         val resampler = StreamingResamplerTo16k(actualRate)
 
         val isWav = audioFormat != AudioFormat.M4A_48K
-        var wavOut: BufferedOutputStream? = null
+        var wavOut: FileOutputStream? = null
         var m4aWriter: M4aAudioWriter? = null
         var spoolOut: BufferedOutputStream? = null
 
@@ -482,7 +487,47 @@ class RecordingForegroundService : Service() {
         var lastHeaderSyncMs = SystemClock.elapsedRealtime()
         var lastDbProgressMs = lastHeaderSyncMs
         var lastStorageCheckMs = lastHeaderSyncMs
-        var zeroReadCount = 0
+        var lastUiMs = 0L
+        var lastSilenceCheckMs = 0L
+        var silenced = false
+        var waitingForMic = false
+        val watchdog = MicrophoneWatchdog(lastHeaderSyncMs)
+        val micNotice = if (AppLocaleManager.currentLanguage.value.code == "ru") {
+            "Микрофон временно недоступен. Жду возврата звука…"
+        } else "Microphone unavailable. Waiting for audio to resume…"
+
+        fun micUnavailable(waiting: Boolean) {
+            if (waiting == waitingForMic) return
+            waitingForMic = waiting
+            if (stopRequested.get() || isPausedFlag.get()) return
+            _uiState.update { state ->
+                if (state.recordingId != rec.id || state.isFinishing || state.isPaused) state
+                else if (waiting) state.copy(statusNotice = micNotice, waveform = List(72) { 0f })
+                else if (state.statusNotice == micNotice) state.copy(statusNotice = null)
+                else state
+            }
+            updateNotification(if (waiting) micNotice else AppLocaleManager.currentStrings().notifRecordingActive, false)
+        }
+
+        fun releaseMicrophone() {
+            val current = record ?: return
+            record = null
+            runCatching { current.stop() }
+            runCatching { current.release() }
+        }
+
+        fun encoderFailed(failure: Exception) {
+            originalCaptureFailed.set(true)
+            android.util.Log.w("Vanta", "AAC stopped. Continuing with the PCM checkpoint", failure)
+            val previous = m4aWriter
+            m4aWriter = null
+            runCatching { previous?.close() }
+            _uiState.update {
+                it.copy(statusNotice = if (AppLocaleManager.currentLanguage.value.code == "ru") {
+                    "Ошибка M4A. Запись продолжается в WAV."
+                } else "M4A unavailable. Continuing in WAV.")
+            }
+        }
         val neuralEnhancer = if (neuralNoiseSuppression) NeuralSpeechEnhancer.tryCreate(assets, preferFast = fastEnhancer) else null
         val captureFilter = neuralEnhancer?.let { enhancer ->
             AlignedCaptureFilter(enhancer::processShorts, enhancer::flushShorts, enhancer::reset) { failure ->
@@ -501,10 +546,15 @@ class RecordingForegroundService : Service() {
 
         try {
             if (isWav) {
-                wavOut = BufferedOutputStream(FileOutputStream(audioFile), 64 * 1024)
+                // Direct writes keep even the first second available if the process is killed.
+                wavOut = FileOutputStream(audioFile)
                 wavOut.write(WavHelper.createHeader(actualRate, 1, 16, 0L))
             } else {
-                m4aWriter = M4aAudioWriter(audioFile, actualRate, 128_000)
+                try {
+                    m4aWriter = M4aAudioWriter(audioFile, actualRate, 128_000)
+                } catch (failure: Exception) {
+                    encoderFailed(failure)
+                }
             }
             spoolOut = try {
                 BufferedOutputStream(FileOutputStream(spoolFile), 64 * 1024)
@@ -546,69 +596,75 @@ class RecordingForegroundService : Service() {
                 }
             }
 
-            record.startRecording()
-
             while (!stopRequested.get()) {
                 if (isPausedFlag.get()) {
                     if (!wasPaused) {
+                        releaseMicrophone()
                         captureFilter?.drain()?.let { writeSpoolSamples(it, it.size) }
-                    }
-                    wasPaused = true
-                    if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                        runCatching { record.stop() }
+                        if (isWav) WavHelper.updateHeaderSizes(audioFile, audioDataBytes)
                         synchronized(waveformHistory) {
                             waveformHistory.clear()
                             repeat(72) { waveformHistory.addLast(0f) }
                         }
+                        waitingForMic = false
+                        wasPaused = true
                     }
                     Thread.sleep(60L)
                     continue
-                } else {
-                    if (wasPaused) {
-                        captureFilter?.restart()
-                        asrNormalizer?.reset()
-                        wasPaused = false
-                    }
-                    if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                        runCatching { record.startRecording() }
-                        if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                            runCatching { record.release() }
-                            val (reopened, _) = openAudioRecord(actualRate, useRawMic, allowFallbackRates = false)
-                            if (reopened != null) {
-                                record = reopened
-                                runCatching { record.startRecording() }
-                            }
-                            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                                pauseRecording(
-                                    byAudioFocus = false,
-                                    notice = AppLocaleManager.currentStrings().micLostNotice
-                                )
-                                Thread.sleep(80L)
-                                continue
-                            }
-                        }
-                    }
+                }
+                if (wasPaused) {
+                    captureFilter?.restart()
+                    asrNormalizer?.reset()
+                    resampler.reset()
+                    wasPaused = false
                 }
 
-                val read = record.read(readBuf, 0, frameSamples, AudioRecord.READ_NON_BLOCKING)
-                if (isPausedFlag.get() || stopRequested.get()) continue
-                if (read < 0) {
-                    zeroReadCount++
-                    if (zeroReadCount > 5) {
-                        pauseRecording(
-                            byAudioFocus = false,
-                            notice = AppLocaleManager.currentStrings().micLostNotice
-                        )
-                        zeroReadCount = 0
+                // Reopen on the capture thread only. Never change the rate inside a recording.
+                if (record == null) {
+                    record = openAudioRecord(actualRate, useRawMic, allowFallbackRates = false).first
+                }
+                val input = record
+                if (stopRequested.get() || isPausedFlag.get()) continue
+                if (input == null || input.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    if (input != null) {
+                        runCatching { input.startRecording() }
+                        watchdog.onOpened(SystemClock.elapsedRealtime())
+                        lastSilenceCheckMs = 0L
+                        silenced = false
                     }
-                    Thread.sleep(50L)
+                    if (input == null || input.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                        releaseMicrophone()
+                        micUnavailable(true)
+                        Thread.sleep(watchdog.retryDelayMs())
+                        continue
+                    }
+                }
+                val read = try {
+                    input.read(readBuf, 0, frameSamples, AudioRecord.READ_NON_BLOCKING)
+                } catch (_: IllegalStateException) {
+                    AudioRecord.ERROR_INVALID_OPERATION
+                }
+                if (isPausedFlag.get() || stopRequested.get()) continue
+                val nowMs = SystemClock.elapsedRealtime()
+                if (watchdog.shouldReopen(read, nowMs, read == AudioRecord.ERROR_DEAD_OBJECT)) {
+                    micUnavailable(true)
+                    releaseMicrophone()
+                    Thread.sleep(watchdog.retryDelayMs())
                     continue
                 }
-                if (read == 0) {
+                if (read <= 0) {
                     Thread.sleep(12L)
                     continue
                 }
-                zeroReadCount = 0
+                // A higher-priority Android client may temporarily receive the microphone.
+                // Keep the audio session open so the system can return it without user action.
+                if (Build.VERSION.SDK_INT >= 29 && nowMs - lastSilenceCheckMs >= 250L) {
+                    lastSilenceCheckMs = nowMs
+                    silenced = runCatching { input.activeRecordingConfiguration?.isClientSilenced == true }
+                        .getOrDefault(false)
+                }
+                micUnavailable(silenced)
+                if (silenced) continue
 
                 // 1. Waveform level (perceptual curve so quiet distant dictation visibly animates meter)
                 var sumSq = 0.0
@@ -629,10 +685,14 @@ class RecordingForegroundService : Service() {
                         .order(ByteOrder.LITTLE_ENDIAN)
                         .asShortBuffer()
                         .put(readBuf, 0, read)
-                    wavOut!!.write(byteBuf, 0, read * 2)
+                    checkNotNull(wavOut).write(byteBuf, 0, read * 2)
                     audioDataBytes += read * 2L
                 } else {
-                    m4aWriter!!.writePcm16(readBuf, read)
+                    try {
+                        m4aWriter?.writePcm16(readBuf, read)
+                    } catch (failure: Exception) {
+                        encoderFailed(failure)
+                    }
                 }
 
                 capturedSamples += read
@@ -652,19 +712,28 @@ class RecordingForegroundService : Service() {
                     }
                 }
 
-                val durationMs = (capturedSamples * 1000L) / actualRate
-                val wfCopy = synchronized(waveformHistory) { waveformHistory.toList() }
-                _uiState.update { state ->
-                    val queueCursor = if (state.isGroqEngine) processedSpoolBytes.get() else localDecodedSpoolBytes.get()
-                    state.copy(
-                        durationMs = durationMs,
-                        waveform = wfCopy,
-                        backlogSeconds = (totalSpoolBytes.get() - queueCursor).coerceAtLeast(0L) / 32_000f
-                    )
+                if (!isWav && m4aWriter == null && spoolOut == null) {
+                    throw IOException("Both audio outputs are unavailable")
                 }
 
-                val nowMs = SystemClock.elapsedRealtime()
-                if (isWav && nowMs - lastHeaderSyncMs >= 5_000L) {
+                val durationMs = (capturedSamples * 1000L) / actualRate
+                // Keep duration independent of UI sampling, including the last partial frame.
+                captureDurationMs.set(durationMs)
+                if (nowMs - lastUiMs >= 40L) {
+                    lastUiMs = nowMs
+                    val wfCopy = synchronized(waveformHistory) { waveformHistory.toList() }
+                    _uiState.update { state ->
+                        val cursor = if (state.isGroqEngine) processedSpoolBytes.get() else localDecodedSpoolBytes.get()
+                        if (state.recordingId != rec.id || state.isPaused || state.isFinishing) state
+                        else state.copy(
+                            durationMs = durationMs,
+                            waveform = wfCopy,
+                            backlogSeconds = (totalSpoolBytes.get() - cursor).coerceAtLeast(0L) / 32_000f
+                        )
+                    }
+                }
+
+                if (isWav && nowMs - lastHeaderSyncMs >= 2_000L) {
                     lastHeaderSyncMs = nowMs
                     wavOut?.flush()
                     WavHelper.updateHeaderSizes(audioFile, audioDataBytes)
@@ -677,15 +746,14 @@ class RecordingForegroundService : Service() {
                     val procSpool = processedSpoolBytes.get()
                     val fSize = audioFile.length()
                     val lang = _uiState.value.activeLanguage
-                    serviceScope.launch {
-                        app.repository.updateRecordingProgress(
-                            id = rec.id,
-                            durationMs = durSnapshot,
-                            fileSizeBytes = fSize,
-                            totalAsrBytes = totSpool,
-                            processedAsrBytes = procSpool,
-                            detectedLang = lang
-                        )
+                    serviceScope.launch(Dispatchers.IO) {
+                        try {
+                            app.repository.updateRecordingProgress(rec.id, durSnapshot, fSize, totSpool, procSpool, lang)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            android.util.Log.w("Vanta", "Could not save progress. Audio capture continues", failure)
+                        }
                     }
                     if (!stopRequested.get()) {
                         val sNotif = AppLocaleManager.currentStrings()
@@ -728,10 +796,7 @@ class RecordingForegroundService : Service() {
             }
         } finally {
             runCatching { neuralEnhancer?.close() }
-            runCatching {
-                if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
-            }
-            runCatching { record.release() }
+            releaseMicrophone()
             runCatching { wavOut?.close() }.onFailure { originalCaptureFailed.set(true) }
             runCatching {
                 if (isWav && audioDataBytes > 0L) WavHelper.updateHeaderSizes(audioFile, audioDataBytes)
@@ -1317,11 +1382,8 @@ class RecordingForegroundService : Service() {
         val totSpool = totalSpoolBytes.get()
         val procSpool = processedSpoolBytes.get()
         val state = destroyedSnapshot ?: _uiState.value
-        val finalDur = state.durationMs.coerceAtLeast(totSpool * 1000L / GroqAsrClient.PCM_BYTES_PER_SECOND)
-        val totalAudioBytes = if (spoolCaptureFailed.get()) maxOf(totSpool, finalDur * 32L) else totSpool
-        val fullyProcessed = procSpool >= (totalAudioBytes - 3200L).coerceAtLeast(0L)
-        val captureFailed = originalCaptureFailed.get()
-        val clearSpool = fullyProcessed && !captureFailed
+        var captureFailed = originalCaptureFailed.get()
+        var fullyProcessed = false
         var failure: String? = null
         var savedRecordingId: Long? = null
         try {
@@ -1330,6 +1392,18 @@ class RecordingForegroundService : Service() {
                 failure = state.asrError ?: AppLocaleManager.currentStrings().audioFileNotFound
                 return
             }
+            val output = CaptureRecovery.resolve(audioFile, rec.audioFormatEnum, spoolFile, ::playableM4aDurationMs)
+            if (output == null) {
+                // No verified primary or backup. Keep the unfinished row for a later recovery attempt.
+                failure = AppLocaleManager.currentStrings().audioWriteError
+                return
+            }
+            captureFailed = captureFailed || output.fromBackup
+            val finalDur = if (output.fromBackup || captureFailed) output.durationMs
+                else captureDurationMs.get().takeIf { it > 0L } ?: output.durationMs
+            val totalAudioBytes = if (spoolCaptureFailed.get()) maxOf(totSpool, finalDur * 32L) else totSpool
+            fullyProcessed = procSpool >= (totalAudioBytes - 3200L).coerceAtLeast(0L)
+            val clearSpool = fullyProcessed || output.fromBackup
             val bookmarks = localParagraphBreaks.mapNotNull { mark ->
                 val label = mark.label ?: return@mapNotNull null
                 ParagraphEntity(
@@ -1341,10 +1415,12 @@ class RecordingForegroundService : Service() {
                 latest.copy(
                     status = if (captureFailed) RecordingStatus.INTERRUPTED.name else RecordingStatus.COMPLETED.name,
                     durationMs = finalDur,
-                    fileSizeBytes = if (audioFile.isFile) audioFile.length() else 0L,
+                    audioPath = output.file.absolutePath,
+                    audioFormat = output.format.name,
+                    fileSizeBytes = output.file.length(),
                     asrSpoolPath = when {
-                        clearSpool -> ""
-                        spoolCaptureFailed.get() && !spoolFile.isFile -> rec.audioPath
+                        fullyProcessed -> ""
+                        output.fromBackup || spoolCaptureFailed.get() -> output.file.absolutePath
                         else -> rec.asrSpoolPath
                     },
                     totalAsrBytes = totalAudioBytes,
@@ -1356,7 +1432,12 @@ class RecordingForegroundService : Service() {
             }
             if (saved) {
                 savedRecordingId = rec.id
-                if (clearSpool && spoolFile.absolutePath != audioFile.absolutePath) spoolFile.delete()
+                if (clearSpool && spoolFile.absolutePath != output.file.absolutePath) spoolFile.delete()
+                if (output.fromBackup) {
+                    failure = if (AppLocaleManager.currentLanguage.value.code == "ru") {
+                        "Звук восстановлен из резервной дорожки в WAV."
+                    } else "Audio recovered from the backup track as WAV."
+                }
                 app.applicationScope.launch { runCatching { app.repository.backfillLearnedVoiceSamples(rec.id) } }
             }
         } catch (e: Exception) {
@@ -1364,7 +1445,6 @@ class RecordingForegroundService : Service() {
         } finally {
             withContext(Dispatchers.Main.immediate) {
                 if (!destroyed.get()) {
-                    releaseAudioFocus()
                     releaseWakeLock()
                     val notice = failure ?: _uiState.value.asrError ?: if (captureFailed) {
                         AppLocaleManager.currentStrings().audioWriteError
@@ -1383,18 +1463,14 @@ class RecordingForegroundService : Service() {
         }
     }
 
-    fun pauseRecording(byAudioFocus: Boolean = false, notice: String? = null) {
-        if (!isRecordingFlag.get() || isPausedFlag.get() || stopRequested.get()) return
+    // Playback focus belongs to media players. Losing it must never pause a microphone session.
+    fun pauseRecording() {
+        if (!isRecordingFlag.get() || stopRequested.get() || !isPausedFlag.compareAndSet(false, true)) return
         val strings = AppLocaleManager.currentStrings()
-        isPausedFlag.set(true)
-        pausedByAudioFocus.set(byAudioFocus)
-        if (!byAudioFocus) {
-            releaseAudioFocus()
-        }
         _uiState.update { state ->
             state.copy(
                 isPaused = true,
-                statusNotice = notice ?: strings.pausedPrompt,
+                statusNotice = strings.pausedPrompt,
                 waveform = List(72) { 0f }
             )
         }
@@ -1404,8 +1480,6 @@ class RecordingForegroundService : Service() {
     fun resumeRecording() {
         if (!isRecordingFlag.get() || !isPausedFlag.get() || stopRequested.get()) return
         val strings = AppLocaleManager.currentStrings()
-        pausedByAudioFocus.set(false)
-        requestAudioFocus()
         if (!isPausedFlag.compareAndSet(true, false) || stopRequested.get()) return
         _uiState.update { state ->
             state.copy(
@@ -1527,56 +1601,6 @@ class RecordingForegroundService : Service() {
         synchronized(spoolLock) { spoolLock.notifyAll() }
     }
 
-    private fun requestAudioFocus() {
-        synchronized(audioFocusLock) {
-            releaseAudioFocusLocked()
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            var createdReq: AudioFocusRequest? = null
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attrs)
-                .setOnAudioFocusChangeListener { focusChange ->
-                    if (focusRequest !== createdReq) return@setOnAudioFocusChangeListener
-                    when (focusChange) {
-                        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-                        AudioManager.AUDIOFOCUS_LOSS -> {
-                            if (isRecordingFlag.get() && !isPausedFlag.get()) {
-                                pauseRecording(
-                                    byAudioFocus = true,
-                                    notice = AppLocaleManager.currentStrings().audioFocusLostNotice
-                                )
-                            }
-                        }
-                        AudioManager.AUDIOFOCUS_GAIN -> {
-                            if (isRecordingFlag.get() && isPausedFlag.get() && pausedByAudioFocus.get()) {
-                                resumeRecording()
-                            }
-                        }
-                    }
-                }
-                .build()
-            createdReq = req
-            focusRequest = req
-            audioManager.requestAudioFocus(req)
-        }
-    }
-
-    private fun releaseAudioFocus() {
-        synchronized(audioFocusLock) {
-            releaseAudioFocusLocked()
-        }
-    }
-
-    private fun releaseAudioFocusLocked() {
-        val prev = focusRequest
-        focusRequest = null
-        prev?.let { req ->
-            runCatching { audioManager.abandonAudioFocusRequest(req) }
-        }
-    }
-
     private fun acquireWakeLock() {
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Stenograf::RecordingWakeLock").apply {
@@ -1649,6 +1673,8 @@ class RecordingForegroundService : Service() {
             .setContentTitle(title)
             .setContentText(statusText)
             .setContentIntent(openAppIntent)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -1663,8 +1689,12 @@ class RecordingForegroundService : Service() {
     }
 
     private fun updateNotification(statusText: String, isPaused: Boolean) {
-        createNotificationChannel()
-        notificationManager.notify(NOTIFICATION_ID, buildNotification(statusText, isPaused))
+        if (destroyed.get()) return
+        try {
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(statusText, isPaused))
+        } catch (failure: RuntimeException) {
+            android.util.Log.w("Vanta", "Could not refresh recording notification", failure)
+        }
     }
 
     override fun onDestroy() {
@@ -1676,7 +1706,6 @@ class RecordingForegroundService : Service() {
             if (state.isStarting || (state.isActive && state.recordingId == id)) LiveRecordingUiState() else state
         }
         synchronized(spoolLock) { spoolLock.notifyAll() }
-        releaseAudioFocus()
         releaseWakeLock()
         serviceScope.cancel()
         super.onDestroy()
